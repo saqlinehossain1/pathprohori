@@ -48,17 +48,28 @@ export const SocketProvider = ({ children }) => {
     };
   }, []);
 
-  // Heartbeat loop for active trips (sends ping every 15s)
+  // Heartbeat loop for active trips (sends ping every 15s, also recovers from SIGNAL_LOST)
   useEffect(() => {
-    if (!socket || !activeTrip || activeTrip.status !== 'ACTIVE') return;
+    if (!socket || !activeTrip || !['ACTIVE', 'SIGNAL_LOST'].includes(activeTrip.status)) {
+      if (!activeTrip || activeTrip.status === 'ACTIVE') {
+        setSignalLossAlert(null);
+      }
+      return;
+    }
 
-    const interval = setInterval(() => {
-      console.log('[Heartbeat] Sending Client Heartbeat Ping for Trip:', activeTrip._id);
+    if (activeTrip.status === 'ACTIVE') {
+      setSignalLossAlert(null);
+    }
+
+    const sendPing = () => {
       socket.emit('CLIENT_HEARTBEAT_PING', {
         tripId: activeTrip._id,
         userId: user?._id,
       });
-    }, 15000);
+    };
+
+    sendPing();
+    const interval = setInterval(sendPing, 15000);
 
     return () => clearInterval(interval);
   }, [socket, activeTrip, user]);

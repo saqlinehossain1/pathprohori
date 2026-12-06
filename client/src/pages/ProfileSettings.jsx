@@ -228,48 +228,54 @@ export const ProfileSettings = () => {
   };
 
   return (
-
-    <div className="space-y-6 max-w-5xl mx-auto pb-28 md:pb-12 page-bottom-clearance">
-      {/* Clean Text Page Header */}
-      <div className="mobile-page-header">
-        <div className="page-header-kicker inline-flex items-center gap-2 px-3 py-1 bg-slate-100 text-slate-700 rounded-full text-xs font-extrabold mb-2 border border-slate-200 shadow-2xs">
-          <User className="w-3.5 h-3.5 text-rose-600" />
-          <span className="font-display">Commuter Safety Account</span>
+    <div className="space-y-4 sm:space-y-5 max-w-4xl mx-auto pb-4 animate-page-enter">
+      {/* Slim Mobile-First Header */}
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center shrink-0 shadow-2xs">
+            <User className="w-4 h-4" />
+          </div>
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="text-lg sm:text-2xl font-black text-slate-900 tracking-tight font-display truncate">
+              Profile
+            </h1>
+            <Badge variant="verified" className="capitalize font-extrabold px-2.5 py-0.5 text-[10px] whitespace-nowrap">
+              {formData.role}
+            </Badge>
+          </div>
         </div>
-        <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight font-display">
-          Profile & Account Settings
-        </h1>
-        <p className="text-xs text-slate-500 mt-1 font-medium leading-relaxed">
-          Manage your personal commuter avatar, emergency contacts, role permissions, and safety settings.
-        </p>
       </div>
 
       {statusMessage && (
-        <div className="p-4 bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-extrabold rounded-2xl flex items-center gap-2 shadow-xs">
-          <CheckCircle className="w-5 h-5 text-emerald-600 flex-shrink-0" />
+        <div className="p-3.5 bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-extrabold rounded-2xl flex items-center gap-2 shadow-xs animate-fade-up">
+          <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
           <span>{statusMessage}</span>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: Avatar Card & Account Role Info (4 Cols) */}
-        <div className="lg:col-span-4 space-y-6">
-          <Card className="text-center space-y-4 shadow-card border-slate-200/80">
-            <div className="relative w-28 h-28 mx-auto">
+      <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+        {/* Left Column: Compact Avatar & Identity Card */}
+        <div className="lg:col-span-4 space-y-4">
+          <div className="bento-container p-4 sm:p-5 flex sm:flex-col items-center gap-4 text-left sm:text-center shadow-card border border-white/80 animate-fade-up">
+            <div className="relative w-20 h-20 sm:w-24 sm:h-24 shrink-0">
               {formData.avatarUrl ? (
                 <img
                   src={formData.avatarUrl}
                   alt={formData.name}
-                  className="w-full h-full rounded-full object-cover border-4 border-slate-900 shadow-lg"
+                  className="w-full h-full rounded-full object-cover border-2 border-slate-900 shadow-md"
                 />
               ) : (
-                <div className="w-full h-full rounded-full bg-slate-900 text-white border-4 border-slate-800 flex items-center justify-center font-black text-3xl shadow-inner font-display">
+                <div className="w-full h-full rounded-full bg-slate-900 text-white border-2 border-slate-800 flex items-center justify-center font-black text-2xl shadow-inner font-display">
                   {formData.name ? formData.name.charAt(0).toUpperCase() : 'U'}
                 </div>
               )}
 
-              <label className="absolute bottom-0 right-0 p-2 bg-rose-600 hover:bg-rose-700 text-white rounded-full cursor-pointer shadow-md transition-all active:scale-95">
-                <Camera className="w-4 h-4" />
+              <label
+                title={uploadingAvatar ? 'Uploading...' : 'Change profile photo'}
+                aria-label="Change profile photo"
+                className="absolute -bottom-1 -right-1 p-2 bg-rose-600 hover:bg-rose-700 text-white rounded-full cursor-pointer shadow-md transition-all active:scale-95 border-2 border-white"
+              >
+                <Camera className="w-3.5 h-3.5" />
                 <input
                   type="file"
                   accept="image/*"
@@ -280,51 +286,27 @@ export const ProfileSettings = () => {
               </label>
             </div>
 
-            <div>
-              <h3 className="font-black text-lg text-slate-900 font-display">{formData.name || 'User'}</h3>
-              <p className="text-xs text-slate-500 font-medium">{formData.email}</p>
-              <div className="mt-2 inline-block">
-                <Badge variant="verified" className="capitalize font-extrabold px-3 py-1">
-                  {formData.role} Account
-                </Badge>
-              </div>
+            <div className="min-w-0 flex-1 sm:w-full">
+              <h3 className="font-black text-base sm:text-lg text-slate-900 font-display truncate">
+                {formData.name || 'User'}
+              </h3>
+              <p className="text-xs text-slate-500 font-medium truncate">{formData.email}</p>
+              {uploadingAvatar && (
+                <span className="text-[11px] font-bold text-rose-600 mt-1 block">Uploading photo...</span>
+              )}
             </div>
-
-            <div className="pt-2 border-t border-slate-100">
-              <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-700 text-white border border-rose-500 rounded-2xl text-xs font-bold transition-all shadow-md shadow-rose-950/20 w-full justify-center">
-                <Upload className="w-4 h-4" />
-                <span>{uploadingAvatar ? 'Uploading Profile Photo...' : 'Upload Profile Photo'}</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleAvatarUpload}
-                  disabled={uploadingAvatar}
-                  className="hidden"
-                />
-              </label>
-            </div>
-          </Card>
-
-          <Card className="space-y-3 bg-gradient-to-br from-slate-50 to-white border-slate-200/80 shadow-card">
-            <div className="flex items-center gap-2 text-slate-900 font-extrabold text-xs uppercase tracking-wider font-display">
-              <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              <span>Platform Role Access</span>
-            </div>
-            <p className="text-xs text-slate-600 font-medium leading-relaxed">
-              Your account has full privileges for Commuter tracking, live hazard reporting, and guardian notification broadcasting.
-            </p>
-          </Card>
+          </div>
         </div>
 
-        {/* Right Column: Profile Form Details & Guardian List (8 Cols) */}
-        <div className="lg:col-span-8 space-y-6">
-          <Card className="space-y-4 shadow-card border-slate-200/80">
-            <h3 className="text-base font-extrabold text-slate-900 border-b border-slate-100 pb-3 flex items-center gap-2 font-display">
-              <User className="w-5 h-5 text-rose-600" />
-              Personal Details
+        {/* Right Column: Profile Form Details & Guardian List */}
+        <div className="lg:col-span-8 space-y-4">
+          <div className="bento-container p-4 sm:p-5 space-y-3.5 shadow-card border border-white/80 animate-fade-up">
+            <h3 className="text-sm font-extrabold text-slate-900 border-b border-slate-100 pb-2.5 flex items-center gap-2 font-display">
+              <User className="w-4 h-4 text-rose-600" />
+              <span>Personal Details</span>
             </h3>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Input
                 label="Full Name"
                 value={formData.name}
@@ -345,15 +327,15 @@ export const ProfileSettings = () => {
               disabled
               className="opacity-70 bg-slate-100 cursor-not-allowed"
             />
-          </Card>
+          </div>
 
-          <Card className="space-y-4 shadow-card border-slate-200/80">
-            <h3 className="text-base font-extrabold text-slate-900 border-b border-slate-100 pb-3 flex items-center gap-2 font-display">
-              <Lock className="w-5 h-5 text-rose-600" />
-              Voice Emergency & Duress PIN
+          <div className="bento-container p-4 sm:p-5 space-y-3.5 shadow-card border border-white/80 animate-fade-up">
+            <h3 className="text-sm font-extrabold text-slate-900 border-b border-slate-100 pb-2.5 flex items-center gap-2 font-display">
+              <Lock className="w-4 h-4 text-rose-600" />
+              <span>Voice Phrase & Duress PIN</span>
             </h3>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Input
                 label="Emergency Phrase"
                 value={formData.emergencyPhrase}
@@ -367,28 +349,27 @@ export const ProfileSettings = () => {
                 onChange={(e) => setFormData({ ...formData, duressPin: e.target.value })}
               />
             </div>
-          </Card>
+          </div>
 
           {/* Emergency Guardian Contacts Card */}
-          <Card className="space-y-5 shadow-card border-slate-200/80">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3 gap-2">
-              <div className="flex items-center gap-2 font-display">
-                <UserCheck className="w-5 h-5 text-rose-600" />
-                <h3 className="text-base font-extrabold text-slate-900">
-                  Emergency Guardians & Connected Accounts
+          <div className="bento-container p-4 sm:p-5 space-y-4 shadow-card border border-white/80 animate-fade-up">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5 gap-2">
+              <div className="flex items-center gap-2 font-display min-w-0">
+                <UserCheck className="w-4 h-4 text-rose-600 shrink-0" />
+                <h3 className="text-sm font-extrabold text-slate-900 truncate">
+                  Guardians
                 </h3>
               </div>
-              <span className={`px-3 py-1 rounded-full text-xs font-extrabold border ${formData.guardians.length >= 3
-                ? 'bg-amber-50 text-amber-700 border-amber-200'
-                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                }`}>
-                {formData.guardians.length} / 3 Guardians Linked
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border whitespace-nowrap shrink-0 ${
+                  formData.guardians.length >= 3
+                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                }`}
+              >
+                {formData.guardians.length}/3 Linked
               </span>
             </div>
-
-            <p className="text-xs text-slate-500 font-medium leading-relaxed">
-              Connect registered PATHPROHORI user accounts as your official emergency guardians. In the event of a signal-loss heartbeat timeout, automated safety alerts will be broadcast to these connected accounts.
-            </p>
 
             {/* Currently Linked Guardians List */}
             {formData.guardians.length === 0 ? (
@@ -553,33 +534,26 @@ export const ProfileSettings = () => {
                 </div>
               )}
             </div>
-          </Card>
+          </div>
 
-          <Button type="submit" loading={saving} size="lg" className="w-full py-4 font-extrabold text-sm shadow-md shadow-rose-950/20">
-            <Save className="w-5 h-5 mr-2" />
-            Save Profile & Avatar Settings
+          <Button type="submit" loading={saving} size="lg" className="btn-glossy w-full h-12 rounded-full font-extrabold text-sm shadow-md shadow-rose-950/20">
+            <Save className="w-4 h-4 mr-2" />
+            Save Profile Settings
           </Button>
         </div>
       </form>
 
       {/* Alarm Deactivation PINs (Dual-PIN Silent Duress Deactivation) */}
-      <Card className="space-y-4 shadow-card border-slate-200/80">
-        <h3 className="text-base font-extrabold text-slate-900 border-b border-slate-100 pb-3 flex items-center gap-2 font-display">
-          <KeyRound className="w-5 h-5 text-rose-600" />
-          Alarm Deactivation PINs
+      <div className="bento-container p-4 sm:p-5 space-y-3.5 shadow-card border border-white/80 animate-fade-up">
+        <h3 className="text-sm font-extrabold text-slate-900 border-b border-slate-100 pb-2.5 flex items-center gap-2 font-display">
+          <KeyRound className="w-4 h-4 text-rose-600" />
+          <span>Alarm Deactivation PINs</span>
         </h3>
 
-        <p className="text-xs text-slate-500 font-medium leading-relaxed">
-          Set two separate 4-digit PINs used to disarm an active emergency alarm. The Deactivation PIN turns
-          the alarm off normally. The Silent Alarm PIN looks identical on-screen but secretly escalates the
-          alert to maximum priority in the background — use it only if someone is forcing you to disarm the
-          alarm.
-        </p>
-
-        <form onSubmit={handleSavePins} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <form onSubmit={handleSavePins} className="space-y-3.5">
+          <div className="grid grid-cols-2 gap-3">
             <Input
-              label={`Deactivation PIN ${user?.hasNormalPin ? '(configured)' : '(not set)'}`}
+              label={`Normal PIN ${user?.hasNormalPin ? '✓' : ''}`}
               type="password"
               inputMode="numeric"
               maxLength="4"
@@ -591,7 +565,7 @@ export const ProfileSettings = () => {
               required
             />
             <Input
-              label={`Silent Alarm PIN (Duress) ${user?.hasFakePin ? '(configured)' : '(not set)'}`}
+              label={`Duress PIN ${user?.hasFakePin ? '✓' : ''}`}
               type="password"
               inputMode="numeric"
               maxLength="4"
@@ -607,12 +581,12 @@ export const ProfileSettings = () => {
           {pinError && <p className="text-xs text-rose-600 font-semibold">{pinError}</p>}
           {pinSuccess && <p className="text-xs text-emerald-600 font-semibold">{pinSuccess}</p>}
 
-          <Button type="submit" loading={savingPins} className="w-full py-3 text-xs font-extrabold">
+          <Button type="submit" loading={savingPins} className="w-full h-11 rounded-full text-xs font-extrabold">
             <Save className="w-4 h-4 mr-2" />
-            Save Deactivation PINs
+            Save PINs
           </Button>
         </form>
-      </Card>
+      </div>
     </div>
   );
 };

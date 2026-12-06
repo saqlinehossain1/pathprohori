@@ -2,8 +2,14 @@ import React, { useState, useContext, useEffect } from 'react';
 import { AuthContext } from '../../context/AuthContext';
 import { SocketContext } from '../../context/SocketContext';
 import API from '../../api/axiosConfig';
-import { ShieldCheck, AlertTriangle, CheckCircle2, MapPin, Loader2, Radio } from 'lucide-react';
-import { GuardianShieldVector } from '../common/DashboardVectors';
+import {
+  ShieldCheck,
+  AlertTriangle,
+  CheckCircle2,
+  Loader2,
+  Radio,
+  Zap,
+} from 'lucide-react';
 
 export const PersonalSafetyStatusCard = () => {
   const { user, setUser } = useContext(AuthContext);
@@ -32,7 +38,7 @@ export const PersonalSafetyStatusCard = () => {
             safetyStatus: data.safetyStatus,
           }));
         }
-        setStatusMessage(data.message || '⚠️ Proximity Alert: Within 100m of community verified hazard!');
+        setStatusMessage(data.message || 'Proximity Alert: Within 100m of verified hazard corridor');
       }
     };
 
@@ -47,9 +53,9 @@ export const PersonalSafetyStatusCard = () => {
           }));
         }
         if (data.safetyStatus === 'UNSAFE') {
-          setStatusMessage(data.message || '⚠️ Status updated to UNSAFE due to nearby high alert hazard.');
+          setStatusMessage(data.message || 'Distress signal active. Guardians notified.');
         } else {
-          setStatusMessage('Status is SAFE.');
+          setStatusMessage('Status confirmed SAFE.');
         }
       }
     };
@@ -77,7 +83,7 @@ export const PersonalSafetyStatusCard = () => {
             { timeout: 4000, enableHighAccuracy: true }
           );
         });
-      } catch (e) { }
+      } catch (e) {}
     }
 
     try {
@@ -99,13 +105,13 @@ export const PersonalSafetyStatusCard = () => {
       }
 
       if (nextStatus === 'UNSAFE') {
-        setStatusMessage(' Emergency contacts notified! Your location has been shared with your guardians.');
+        setStatusMessage('Emergency contacts notified. Your live GPS coordinates have been broadcast to your guardians.');
       } else {
-        setStatusMessage(' You are marked safe. Guardians notified.');
+        setStatusMessage('You are marked SAFE. Guardians have received your all-clear check-in.');
       }
     } catch (err) {
-      console.error('Failed to update safety feeling status:', err);
-      setStatusMessage('Failed to update status. Please check connection.');
+      console.error('Failed to update safety status:', err);
+      setStatusMessage('Failed to update status. Please verify connection.');
     } finally {
       setLoading(false);
     }
@@ -113,145 +119,66 @@ export const PersonalSafetyStatusCard = () => {
 
   const isUnsafe = safetyStatus === 'UNSAFE';
 
+  if (!isUnsafe) {
+    return null;
+  }
+
   return (
-    <div
-      className={`rounded-2xl p-4 sm:p-6 transition-all border shadow-soft relative overflow-hidden ${
-        isUnsafe
-          ? 'bg-gradient-to-r from-red-50 via-rose-50 to-red-100/60 border-red-300 text-slate-900 shadow-red-500/10'
-          : 'bg-gradient-to-r from-white via-slate-50/50 to-emerald-50/30 border-slate-200 text-slate-900'
-      }`}
-    >
-      <div className="flex min-w-0 flex-col gap-5 relative z-10 lg:flex-row lg:items-center lg:justify-between">
-        {/* Left Status Info */}
-        <div className="flex min-w-0 items-start gap-3 sm:gap-4 sm:items-center lg:flex-1">
-          <div
-            className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center shrink-0 transition-all shadow-sm ${
-              isUnsafe
-                ? 'bg-red-600 text-white shadow-md radar-danger'
-                : 'bg-emerald-600 text-white shadow-emerald-600/20'
-            }`}
-          >
-            {isUnsafe ? (
-              <AlertTriangle className="w-6 h-6 sm:w-7 sm:h-7 animate-pulse" />
-            ) : (
-              <ShieldCheck className="w-6 h-6 sm:w-7 sm:h-7" />
-            )}
+    <div className="bento-container p-4 sm:p-6 relative overflow-hidden transition-all duration-300 shadow-card border bg-gradient-to-r from-rose-50/95 via-white/95 to-red-50/80 border-rose-300 shadow-rose-900/15 animate-fade-up">
+      {/* Background Soft Glow Aura */}
+      <div className="absolute -right-12 -bottom-12 w-56 h-56 rounded-full blur-3xl pointer-events-none bg-rose-500/15" />
+
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative z-10">
+        {/* Left: Alert Icon + Clear Reassuring Status */}
+        <div className="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
+          <div className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 bg-rose-600 text-white shadow-lg shadow-rose-600/35 animate-pulse">
+            <AlertTriangle className="w-6 h-6 drop-shadow-sm" />
           </div>
 
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-widest border shadow-2xs ${
-                  isUnsafe
-                    ? 'bg-red-100 text-red-900 border-red-300'
-                    : 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                }`}
-              >
-                <span className={`w-1.5 h-1.5 rounded-full ${isUnsafe ? 'bg-red-600 animate-ping' : 'bg-emerald-600'}`} />
-                {isUnsafe ? 'DISTRESS SIGNAL BROADCAST' : 'TELEMETRY ACTIVE · MARKED SAFE'}
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border bg-rose-100 text-rose-900 border-rose-300">
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-ping" />
+                UNSAFE ALERT ACTIVE
               </span>
-
-              <span className="inline-flex items-center gap-1 text-[11px] text-slate-700 font-bold px-2 py-0.5 bg-slate-100 rounded-md border border-slate-200">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                Real-time Guardian Sync
+              <span className="inline-flex items-center gap-1 text-[10px] text-rose-700 font-bold px-2 py-0.5 bg-white/90 rounded-full border border-rose-200/80">
+                <Radio className="w-3 h-3 animate-pulse" />
+                Guardians Notified
               </span>
             </div>
 
-            <h3 className="text-base sm:text-xl font-black text-slate-950 tracking-tight font-display">
-                {isUnsafe ? 'Active Alert: Emergency Contacts Notified' : 'Personal Safety Telemetry'}
+            <h3 className="text-base sm:text-lg font-black text-slate-900 tracking-tight font-display leading-snug">
+              You are marked as feeling unsafe
             </h3>
 
-            <p className="max-w-2xl break-words text-xs font-semibold leading-relaxed text-slate-700 sm:text-[13px]">
-              {isUnsafe
-                ? 'Your linked guardians have received your urgent check-in alert, live reverse-geocoded coordinates, and distress broadcast.'
-                : 'Tap "I Feel Unsafe" at any moment to silently dispatch your real-time GPS location and telemetry check-in to your guardians.'}
+            <p className="text-xs text-slate-600 font-medium leading-relaxed">
+              Your guardians have been alerted with your live GPS coordinates. Tap below once you reach safety.
             </p>
           </div>
         </div>
 
-        {/* Center / Right: Pathao-style Visual Vector Art & Minimal Clean Toggle Button */}
-        <div className="flex w-full items-center justify-center gap-5 shrink-0 sm:justify-center lg:w-auto lg:justify-end">
-          {/* Subtle Vector Art filling the card gap */}
-          <div className="hidden md:flex items-center shrink-0">
-            <GuardianShieldVector className="w-20 h-20 opacity-90 hover:opacity-100 hover:scale-105 transition-all duration-300 drop-shadow-sm" />
-          </div>
-
-          {/* Minimal Clean Symmetric Dual-State Toggle Switch */}
-          <div
-            role="group"
-            aria-label="Safety status toggle"
-            className={`relative flex h-11 sm:h-12 w-full max-w-[260px] sm:w-[264px] shrink-0 items-center rounded-full p-1 border transition-all duration-300 shadow-inner select-none ${
-              isUnsafe
-                ? 'bg-red-100/90 border-red-300 ring-2 ring-red-400/30'
-                : 'bg-slate-100 border-slate-300 ring-2 ring-emerald-500/20 hover:border-slate-400'
-            }`}
+        {/* Right: Feeling Safe Now Button */}
+        <div className="shrink-0">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => handleUpdateStatus('SAFE')}
+            title="Mark yourself as safe now and notify guardians"
+            className="btn-glossy w-full sm:w-auto min-h-[46px] px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-full shadow-md shadow-emerald-600/25 flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer disabled:opacity-70 whitespace-nowrap"
           >
-            {/* Sliding Active Pill Indicator */}
-            <div
-              aria-hidden="true"
-              className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full shadow-md transition-all duration-300 ease-out z-0 pointer-events-none ${
-                isUnsafe
-                  ? 'translate-x-full bg-red-600 shadow-red-600/40'
-                  : 'translate-x-0 bg-emerald-600 shadow-emerald-600/30'
-              }`}
-            />
-
-            {/* Left Option: SAFE */}
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => {
-                if (isUnsafe && !loading) handleUpdateStatus('SAFE');
-              }}
-              title="Mark status as Safe"
-              className={`relative z-10 flex h-full w-1/2 items-center justify-center gap-1.5 rounded-full text-xs font-black transition-colors duration-200 cursor-pointer disabled:opacity-75 disabled:cursor-wait ${
-                !isUnsafe
-                  ? 'text-white'
-                  : 'text-slate-600 hover:text-emerald-700'
-              }`}
-            >
-              {loading && !isUnsafe ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <CheckCircle2 className={`w-3.5 h-3.5 ${!isUnsafe ? 'text-white' : 'text-emerald-600'}`} />
-              )}
-              <span className="tracking-wider">SAFE</span>
-            </button>
-
-            {/* Right Option: UNSAFE */}
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => {
-                if (!isUnsafe && !loading) handleUpdateStatus('UNSAFE');
-              }}
-              title="Signal distress as Unsafe"
-              className={`relative z-10 flex h-full w-1/2 items-center justify-center gap-1.5 rounded-full text-xs font-black transition-colors duration-200 cursor-pointer disabled:opacity-75 disabled:cursor-wait ${
-                isUnsafe
-                  ? 'text-white'
-                  : 'text-slate-600 hover:text-red-700'
-              }`}
-            >
-              {loading && isUnsafe ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <AlertTriangle className={`w-3.5 h-3.5 ${isUnsafe ? 'text-white animate-pulse' : 'text-rose-500'}`} />
-              )}
-              <span className="tracking-wider">UNSAFE</span>
-            </button>
-          </div>
+            {loading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4" />
+            )}
+            <span>{loading ? 'Updating...' : 'Feeling Safe Now'}</span>
+          </button>
         </div>
       </div>
 
-      {/* Real-time Confirmation Feedback Banner */}
+      {/* Confirmation Feedback Banner */}
       {statusMessage && (
-        <div
-          className={`mt-3.5 p-3 rounded-xl text-xs font-bold flex items-center gap-2 border shadow-2xs ${
-            isUnsafe
-              ? 'bg-red-100 border-red-300 text-red-900'
-              : 'bg-emerald-100 border-emerald-300 text-emerald-900'
-          }`}
-        >
+        <div className="mt-3 p-3 rounded-xl text-xs font-bold flex items-center gap-2 border bg-rose-100/80 border-rose-300 text-rose-900">
           <Radio className="w-4 h-4 shrink-0 animate-pulse" />
           <span className="min-w-0 break-words">{statusMessage}</span>
         </div>

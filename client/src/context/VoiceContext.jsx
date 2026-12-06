@@ -101,6 +101,7 @@ export const VoiceProvider = ({ children }) => {
 
   // Refs for stable callbacks
   const recognitionRef = useRef(null);
+  const isListeningRef = useRef(false);
   const handsFreeActiveRef = useRef(handsFreeActive);
   const alarmTimerActiveRef = useRef(alarmTimerActive);
   const emergencyActiveRef = useRef(emergencyActive);
@@ -125,6 +126,17 @@ export const VoiceProvider = ({ children }) => {
 
   useEffect(() => {
     activeTripRef.current = activeTrip;
+    if (activeTrip && (activeTrip.status === 'EMERGENCY' || activeTrip.status === 'DURESS')) {
+      setAlarmTimerActive(false);
+      alarmTimerActiveRef.current = false;
+      setEmergencyActive(true);
+      emergencyActiveRef.current = true;
+    } else if (!activeTrip || activeTrip.status === 'ACTIVE' || activeTrip.status === 'COMPLETED') {
+      if (emergencyActiveRef.current) {
+        setEmergencyActive(false);
+        emergencyActiveRef.current = false;
+      }
+    }
   }, [activeTrip]);
 
   useEffect(() => {
@@ -362,14 +374,16 @@ export const VoiceProvider = ({ children }) => {
       recognition.lang = 'en-US';
 
       recognition.onstart = () => {
+        isListeningRef.current = true;
         setIsListening(true);
         setPermissionDenied(false);
         setTranscript('Listening for secret phrase...');
       };
 
       recognition.onresult = (event) => {
+        const startIdx = Math.max(0, event.results.length - 5);
         let accumulatedTranscript = '';
-        for (let i = 0; i < event.results.length; i++) {
+        for (let i = startIdx; i < event.results.length; i++) {
           accumulatedTranscript += ' ' + event.results[i][0].transcript;
         }
         const text = accumulatedTranscript.toLowerCase().trim();
@@ -381,8 +395,20 @@ export const VoiceProvider = ({ children }) => {
         const cleanTarget = targetPhrase.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
         const cleanText = text.replace(/[^a-z0-9]+/g, ' ').trim();
 
-        // Check matching
-        const isMatch = cleanTarget.length > 2 && cleanText.includes(cleanTarget);
+        const targetWords = cleanTarget.split(' ').filter(Boolean);
+        const textWords = cleanText.split(' ').filter(Boolean);
+        const allSameWord =
+          targetWords.length >= 2 && targetWords.every((w) => w === targetWords[0]);
+
+        const repeatedMatch =
+          allSameWord &&
+          textWords.filter((w) => w === targetWords[0]).length >=
+            Math.max(2, targetWords.length - 1);
+
+        // Check matching (exact substring or repeated-word tolerance)
+        const isMatch =
+          cleanTarget.length > 2 &&
+          (cleanText.includes(cleanTarget) || repeatedMatch);
 
         if (
           isMatch &&
@@ -391,7 +417,6 @@ export const VoiceProvider = ({ children }) => {
           !emergencyActiveRef.current
         ) {
           console.warn('🎙️ SECRET EMERGENCY PHRASE HEARD! AUTO-TRIGGERING ALARM TIMER NOW!');
-          // Immediately start alarm countdown timer directly from onresult
           triggerAlarmTimer(false);
         }
       };
@@ -399,14 +424,17 @@ export const VoiceProvider = ({ children }) => {
       recognition.onerror = (event) => {
         console.warn('Speech recognition status:', event.error);
         if (event.error === 'not-allowed') {
+          isListeningRef.current = false;
           setPermissionDenied(true);
           setIsListening(false);
         } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
+          isListeningRef.current = false;
           setIsListening(false);
         }
       };
 
       recognition.onend = () => {
+        isListeningRef.current = false;
         setIsListening(false);
         // Automatically restart speech recognition continuously if hands-free is enabled
         // and an alarm timer or active emergency is not currently running
@@ -456,7 +484,7 @@ export const VoiceProvider = ({ children }) => {
       const handleFirstInteraction = () => {
         if (
           handsFreeActiveRef.current &&
-          !recognitionRef.current?.started &&
+          !isListeningRef.current &&
           !alarmTimerActiveRef.current
         ) {
           startListening();

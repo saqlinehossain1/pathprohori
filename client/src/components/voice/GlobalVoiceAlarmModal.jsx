@@ -46,8 +46,8 @@ export const GlobalVoiceAlarmModal = () => {
 
           {/* Top Status Pill */}
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 bg-amber-500/20 border border-amber-500/40 rounded-full text-[11px] font-black text-amber-300 uppercase tracking-widest font-display shadow-sm">
-            <Mic className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
-            <span>Voice Emergency Phrase Heard!</span>
+            <Siren className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
+            <span>Emergency SOS Countdown</span>
           </div>
 
           {/* Circular SVG Progress Ring with Sonar Pulse Effect */}

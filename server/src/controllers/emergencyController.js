@@ -473,19 +473,25 @@ export const getEmergencies = async (req, res, next) => {
 
         const emergencies = await Emergency.find(query)
             .populate('user', 'name email phone avatarUrl')
+            .populate('trip', 'trackingToken vehicleType numberPlate destination')
             .sort({ createdAt: -1 })
-            .limit(30);
+            .limit(50);
 
         // Filter out self-triggered emergencies
         const filtered = emergencies.filter(
             (e) => e.user && e.user._id.toString() !== currentUser._id.toString()
         );
 
-        const formatted = filtered.map((e) => ({
+        const formatted = filtered.map((e) => {
+            const tripSummary = e.trip
+                ? ` ${e.trip.vehicleType || 'Vehicle'}${e.trip.numberPlate ? ` (${e.trip.numberPlate})` : ''}${e.trip.destination ? ` -> ${e.trip.destination}` : ''}.`
+                : '';
+
+            return {
             id: e._id,
             emergencyId: e._id,
-            trackingToken: e.trackingToken,
-            tripId: e.trip,
+            trackingToken: e.trackingToken || e.trip?.trackingToken,
+            tripId: e.trip?._id || e.trip,
             type: e.alertType,
             severity: e.severity,
             title: e.alertType === 'SILENT_DURESS'
@@ -497,15 +503,15 @@ export const getEmergencies = async (req, res, next) => {
                         : '🚨 Emergency Alert',
             message: e.status === 'RESOLVED'
                 ? e.alertType === 'SILENT_DURESS'
-                    ? `Duress response for ${e.user?.name || 'Commuter'} was marked resolved by a response user.`
-                    : `${e.user?.name || 'Commuter'} confirmed safe. False alarm resolved and journey resumed.`
+                    ? `Duress response for ${e.user?.name || 'Commuter'} marked resolved.${tripSummary}`
+                    : `${e.user?.name || 'Commuter'} confirmed safe (resolved).${tripSummary}`
                 : e.alertType === 'SILENT_DURESS'
-                    ? `${e.user?.name || 'Commuter'} entered a silent duress PIN. Contact police immediately. Last seen coordinates are attached.`
+                    ? `${e.user?.name || 'Commuter'} entered a silent duress PIN. Contact police immediately.${tripSummary}`
                     : e.alertType === 'ROUTE_DEVIATION'
-                        ? `${e.user?.name || 'Commuter'} deviated from their planned route and did not respond to an automatic safety check.`
+                        ? `${e.user?.name || 'Commuter'} deviated from their planned route.${tripSummary}`
                         : e.alertType === 'UNEXPECTED_STOP'
-                            ? `${e.user?.name || 'Commuter'} has been stationary unexpectedly and did not respond to an automatic safety check.`
-                            : `${e.user?.name || 'Commuter'} has an active emergency alert.`,
+                            ? `${e.user?.name || 'Commuter'} has been stationary unexpectedly.${tripSummary}`
+                            : `${e.user?.name || 'Commuter'} activated CRITICAL PANIC mode.${tripSummary}`,
             user: {
                 id: e.user?._id,
                 name: e.user?.name || 'Commuter',
@@ -518,7 +524,8 @@ export const getEmergencies = async (req, res, next) => {
             status: e.status,
             resolvedAt: e.resolvedAt,
             read: e.status === 'RESOLVED',
-        }));
+        };
+        });
 
         return res.json(formatted);
     } catch (error) {

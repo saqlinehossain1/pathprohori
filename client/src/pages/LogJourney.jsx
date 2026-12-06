@@ -128,33 +128,36 @@ export const LogJourney = () => {
   }
 
   return (
-    <div className="space-y-6 pb-28 md:pb-8 animate-page-enter page-bottom-clearance">
-      {/* Clean journey workspace header */}
-      <div className="mobile-page-header flex min-w-0 flex-col gap-4 border-b border-slate-200/80 pb-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <div className="page-header-kicker inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-rose-50 text-rose-700 rounded-md text-[11px] font-bold mb-1.5 border border-rose-200 shadow-2xs">
-            <Navigation className="w-3.5 h-3.5 text-rose-600" />
-            <span>{activeTrip ? 'Active Live Monitoring' : 'Transit Safety Logger'}</span>
+    <div className="space-y-4 sm:space-y-5 pb-2 md:pb-6 animate-page-enter">
+      {/* Slim Mobile-First Action Header */}
+      <div className="flex items-center justify-between gap-3 pb-2 border-b border-slate-200/70">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center shrink-0 shadow-2xs">
+            <Navigation className="w-4 h-4" />
           </div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight font-display">
-            {activeTrip ? 'Live Journey Tracking' : 'Log New Journey'}
-          </h1>
-          <p className="text-xs text-slate-500 mt-1 font-medium leading-relaxed max-w-2xl">
-            {activeTrip
-              ? 'Your transit path is actively monitored by connected guardians. Telemetry pings every 15 seconds.'
-              : 'Record your transport details and route to ensure continuous guardian and control-room monitoring.'}
-          </p>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="text-lg sm:text-2xl font-black text-slate-900 tracking-tight font-display truncate">
+                {activeTrip ? 'Live Ride' : 'Log Ride'}
+              </h1>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                {activeTrip ? 'Live' : 'Protected'}
+              </span>
+            </div>
+          </div>
         </div>
 
-        <div className="w-full shrink-0 sm:w-auto">
-          <button
-            onClick={handleOpenHistoryModal}
-            className="w-full px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold rounded-xl transition-all border border-slate-300 shadow-2xs hover:border-slate-400 active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer sm:w-auto"
-          >
-            <History className="w-4 h-4 text-emerald-600" />
-            <span>Trip History</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={handleOpenHistoryModal}
+          title="View Safe Trip History"
+          aria-label="Trip History"
+          className="h-9 px-3.5 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold rounded-full transition-all border border-slate-200 shadow-2xs hover:border-slate-300 active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+        >
+          <History className="w-3.5 h-3.5 text-emerald-600" />
+          <span>History</span>
+        </button>
       </div>
 
       {error && (
@@ -165,37 +168,21 @@ export const LogJourney = () => {
 
       {/* Render Ongoing Journey Map if activeTrip exists */}
       {activeTrip ? (
-        <div className="space-y-4">
-          <div className="flex items-center gap-3 p-4 bg-amber-50/90 border border-amber-200/80 rounded-2xl shadow-soft">
-            <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center font-bold shrink-0 shadow-xs">
-              <Navigation className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-bold text-amber-950 font-display">
-                Transit in progress: {activeTrip.startingLocation || 'Origin'} → {activeTrip.destination || 'Destination'}
-              </p>
-              <p className="text-[11px] text-amber-800 font-medium mt-0.5">
-                Live monitoring is active. You can complete this trip safely using your PIN below.
-              </p>
-            </div>
-          </div>
-
-          <OngoingJourneyMap
-            trip={activeTrip}
-            onComplete={handleCompleteTrip}
-            onPanic={triggerPanic}
-            onCancelPanic={cancelPanic}
-            panicLoading={panicLoading}
-            onDeactivateAlarm={deactivateAlarm}
-            deactivating={deactivating}
-            onSafetyStatusChange={updateSafetyStatus}
-          />
-        </div>
+        <OngoingJourneyMap
+          trip={activeTrip}
+          onComplete={handleCompleteTrip}
+          onPanic={triggerPanic}
+          onCancelPanic={cancelPanic}
+          panicLoading={panicLoading}
+          onDeactivateAlarm={deactivateAlarm}
+          deactivating={deactivating}
+          onSafetyStatusChange={updateSafetyStatus}
+        />
       ) : (
         /* Render Journey Log Form if no activeTrip */
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Main setup panel */}
-          <div className="lg:col-span-8 bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-soft">
+          <div className="lg:col-span-8 bento-container p-4 sm:p-6 shadow-card border border-white/80 animate-fade-up">
             <JourneyForm
               formData={formData}
               setFormData={setFormData}
@@ -205,7 +192,7 @@ export const LogJourney = () => {
           </div>
 
           {/* Journey contextual summary rail */}
-          <div className="lg:col-span-4 space-y-4">
+          <div className="lg:col-span-4 space-y-4 animate-fade-up">
             <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-soft space-y-4">
               <div className="flex items-center gap-2 text-slate-900 font-bold text-xs uppercase tracking-wider border-b border-slate-100 pb-3">
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />

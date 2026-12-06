@@ -25,6 +25,7 @@ import {
   Camera,
   Navigation,
   PhoneCall,
+  Shield,
   ShieldAlert,
   Siren,
   X,
@@ -469,130 +470,148 @@ export const OngoingJourneyMap = ({
       {/* Live Monitoring Command Bar */}
       <Card className={`border transition-all duration-300 ${
         isEmergencyActive
-          ? 'bg-gradient-to-r from-rose-950 via-slate-950 to-rose-950 text-white border-rose-500/60 shadow-2xl ring-2 ring-rose-500/30'
-          : 'bg-white text-slate-900 border-slate-200 shadow-card'
-      } p-4 sm:p-5`}>
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-          {/* Header Info */}
-          <div className="flex items-center gap-3.5 min-w-0">
-            <div className={`w-11 h-11 rounded-2xl ${isEmergencyActive ? 'bg-rose-600 text-white shadow-lg shadow-rose-600/40 animate-pulse' : 'bg-rose-600 text-white shadow-md'} flex items-center justify-center shrink-0`}>
-              {isEmergencyActive ? <Siren className="w-6 h-6" /> : <Activity className="w-5 h-5" />}
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className={`text-base sm:text-lg font-black font-display tracking-tight truncate ${isEmergencyActive ? 'text-white' : 'text-slate-900'}`}>
-                  {isEmergencyActive ? 'Emergency Alarm Active' : `Journey ${trip._id?.slice(-6).toUpperCase() || 'LIVE'}`}
-                </h2>
-                <Badge variant="highAlert" className={`${isEmergencyActive ? 'bg-rose-500 text-white shadow-xs' : 'bg-rose-100 text-rose-800 border border-rose-200'} border-0 text-[10px] uppercase font-black px-2.5 py-0.5`}>
-                  {trip.status}
-                </Badge>
-                {isOffline && (
-                  <Badge variant="highAlert" className="bg-amber-500 text-white border-0 text-[10px] uppercase font-extrabold px-2.5 animate-pulse">
-                    Offline • Queuing Locally
-                  </Badge>
-                )}
+          ? 'bg-slate-950 text-white border-rose-500/60 shadow-2xl ring-2 ring-rose-500/30'
+          : 'bg-white/95 text-slate-900 border-slate-200 shadow-card'
+      } p-3.5 sm:p-5`}>
+        <div className="flex flex-col gap-3">
+          {/* Row 1: Compact Status + Top-Accessible Countdown Timer */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                title={isEmergencyActive ? 'Emergency Alarm Active' : 'Live Journey Telemetry'}
+                className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl ${
+                  isEmergencyActive
+                    ? 'bg-rose-600/25 border border-rose-500/50 text-rose-400 shadow-lg shadow-rose-600/20 animate-pulse'
+                    : 'bg-rose-600 text-white shadow-sm'
+                } flex items-center justify-center shrink-0`}
+              >
+                {isEmergencyActive ? <Siren className="w-5 h-5" /> : <Activity className="w-4 h-4 sm:w-5 sm:h-5" />}
               </div>
-              <p className={`text-xs font-medium mt-0.5 truncate ${isEmergencyActive ? 'text-rose-200/90 font-medium' : 'text-slate-500'}`}>
-                {isEmergencyActive
-                  ? 'Emergency Guardians & Safety Operators notified live. Covert beacon active.'
-                  : isOffline
-                    ? 'Connection lost - GPS points are being saved locally and will auto-sync once back online.'
-                    : 'Heartbeat ping monitor active • Auto 30s connection sync enabled'}
-              </p>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <h2 className={`text-sm sm:text-base font-black font-display tracking-tight whitespace-nowrap ${isEmergencyActive ? 'text-white' : 'text-slate-900'}`}>
+                    {isEmergencyActive ? 'SOS Active' : `#${trip._id?.slice(-6).toUpperCase() || 'LIVE'}`}
+                  </h2>
+                  <Badge variant="highAlert" className={`${isEmergencyActive ? 'bg-rose-600 text-white border border-rose-400/50' : 'bg-rose-50 text-rose-700 border border-rose-200'} text-[9px] uppercase font-black px-2 py-0.5 whitespace-nowrap`}>
+                    {trip.status}
+                  </Badge>
+                  {isOffline && (
+                    <Badge variant="highAlert" className="bg-amber-500 text-white border-0 text-[9px] uppercase font-extrabold px-2 animate-pulse whitespace-nowrap">
+                      Offline
+                    </Badge>
+                  )}
+                </div>
+                <p className={`text-[10px] sm:text-[11px] font-medium truncate mt-0.5 ${isEmergencyActive ? 'text-slate-300' : 'text-slate-500'}`}>
+                  {trip.vehicleType} · {trip.destination}
+                </p>
+              </div>
+            </div>
+
+            {/* Top-Accessible Countdown Timer Pill */}
+            <div
+              title="Estimated arrival countdown timer"
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border shrink-0 ${
+                isEmergencyActive
+                  ? 'bg-slate-900 border-slate-700 text-white'
+                  : 'bg-slate-50 border-slate-200 text-slate-900'
+              }`}
+            >
+              <Timer className="w-3.5 h-3.5 text-rose-500" />
+              <span className={`font-black font-mono text-xs ${remainingSeconds === 0 ? 'text-rose-400' : ''}`}>
+                {formatTimer(remainingSeconds)}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (remainingSeconds === 0) setRemainingSeconds(estimatedDurationSeconds);
+                  setTimerActive((active) => !active);
+                }}
+                title={remainingSeconds === 0 ? 'Restart Timer' : timerActive ? 'Pause Timer' : 'Start Timer'}
+                aria-label={remainingSeconds === 0 ? 'Restart Timer' : timerActive ? 'Pause Timer' : 'Start Timer'}
+                className="w-6 h-6 rounded-full bg-rose-600 hover:bg-rose-700 text-white flex items-center justify-center transition-colors cursor-pointer active:scale-90"
+              >
+                {remainingSeconds === 0 ? <RotateCcw className="w-3 h-3" /> : timerActive ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3 ml-0.5" />}
+              </button>
             </div>
           </div>
 
-          {/* Action Buttons */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full xl:w-auto shrink-0">
+          {/* Row 2: Single-Row Icon-First Action Bar with Hover Tooltips */}
+          <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={handleSendPing}
               disabled={pingSending}
-              className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap ${isEmergencyActive ? 'bg-white/10 hover:bg-white/20 border border-white/20 text-white backdrop-blur-sm' : 'bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700'}`}
+              title="Send Heartbeat Ping now"
+              aria-label="Send Heartbeat Ping"
+              className={`h-10 w-10 sm:w-auto sm:px-3.5 rounded-full text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs active:scale-95 shrink-0 whitespace-nowrap ${
+                isEmergencyActive
+                  ? 'bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200'
+                  : 'bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700'
+              }`}
             >
-              <Radio className={`w-4 h-4 ${pingSending ? 'animate-spin text-cyan-400' : 'text-cyan-400'}`} />
-              <span>{pingSending ? 'Pinging...' : 'Send Heartbeat Ping'}</span>
+              <Radio className={`w-4 h-4 ${pingSending ? 'animate-spin text-cyan-400' : 'text-cyan-500'}`} />
+              <span className="hidden sm:inline">{pingSending ? 'Pinging...' : 'Ping'}</span>
             </button>
 
             <button
+              type="button"
+              onClick={handleToggleVoiceMic}
+              title={
+                isListening
+                  ? `Voice SOS Active (Phrase: "${secretPhrase}"). ${transcript ? `Heard: "${transcript}"` : 'Listening...'}`
+                  : `Enable Hands-Free Voice SOS (Phrase: "${secretPhrase}")`
+              }
+              aria-label="Toggle Hands-Free Voice Mic"
+              className={`h-10 w-10 sm:w-auto sm:px-3.5 rounded-full text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer border shrink-0 whitespace-nowrap active:scale-95 ${
+                isListening
+                  ? isEmergencyActive
+                    ? 'bg-rose-600/20 text-rose-300 border-rose-500/50'
+                    : 'bg-rose-100 text-rose-700 border-rose-300 ring-2 ring-rose-200'
+                  : isEmergencyActive
+                  ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              {isListening ? (
+                <Mic className={`w-4 h-4 animate-pulse ${isEmergencyActive ? 'text-rose-400' : 'text-rose-600'}`} />
+              ) : (
+                <MicOff className="w-4 h-4 text-slate-400" />
+              )}
+              <span className="hidden sm:inline">{isListening ? 'Mic On' : 'Voice'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={isEmergencyActive ? () => setShowPanicModal(true) : () => handleInitiatePanic(false)}
               disabled={panicLoading}
-              className={`px-3 py-2.5 ${isEmergencyActive ? 'bg-rose-600 hover:bg-rose-500 ring-2 ring-rose-400/40' : 'bg-rose-600 hover:bg-rose-700'} text-white rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-md shadow-rose-950/40 active:scale-95 whitespace-nowrap`}
+              title={isEmergencyActive ? 'Reopen Emergency SOS Panel' : 'Trigger 1-Tap Emergency Panic'}
+              className="btn-glossy h-10 flex-1 bg-rose-600 hover:bg-rose-700 text-white rounded-full text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-md shadow-rose-950/30 active:scale-95 whitespace-nowrap"
             >
               {isEmergencyActive ? <Siren className="w-4 h-4 text-white animate-bounce" /> : <AlertTriangle className="w-4 h-4" />}
-              <span>{isEmergencyActive ? 'Reopen SOS' : '1-Tap Panic'}</span>
+              <span>{isEmergencyActive ? 'SOS Panel' : 'Panic'}</span>
             </button>
 
             <button
+              type="button"
               onClick={() => {
                 setIsEndingJourneyWithPin(true);
                 setShowDuressModal(true);
               }}
-              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-md shadow-emerald-950/20 active:scale-95 whitespace-nowrap"
+              title={isEmergencyActive ? 'Deactivate Alarm & Finish Journey' : 'Complete Journey Safely with PIN'}
+              className="h-10 flex-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-md shadow-emerald-950/20 active:scale-95 whitespace-nowrap"
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>{isEmergencyActive ? 'Deactivate & Finish' : 'Finish Safely'}</span>
+              <span>{isEmergencyActive ? 'Disarm' : 'Finish'}</span>
             </button>
           </div>
-        </div>
-
-        {/* HANDS-FREE VOICE TRIGGER BAR */}
-        <div className={`mt-3 pt-3 border-t flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs ${isEmergencyActive ? 'border-white/10' : 'border-slate-100'}`}>
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              onClick={handleToggleVoiceMic}
-              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer border ${
-                isListening
-                  ? isEmergencyActive ? 'bg-rose-500/20 text-rose-300 border-rose-500/50 ring-2 ring-rose-500/30' : 'bg-rose-100 text-rose-800 border-rose-300 ring-2 ring-rose-200'
-                  : isEmergencyActive ? 'bg-white/10 text-slate-200 border-white/15 hover:bg-white/20' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              {isListening ? (
-                <>
-                  <Mic className="w-3.5 h-3.5 text-rose-400 animate-pulse" />
-                  <span>Hands-Free Mic Active</span>
-                </>
-              ) : (
-                <>
-                  <MicOff className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Enable Hands-Free Mic</span>
-                </>
-              )}
-            </button>
-
-            <div className="min-w-0 flex items-center gap-1.5">
-              <span className={`text-[11px] font-semibold hidden sm:inline ${isEmergencyActive ? 'text-rose-200/80' : 'text-slate-500'}`}>Secret Phrase:</span>
-              <span className={`font-extrabold px-2.5 py-1 rounded-lg border truncate font-mono text-[11px] ${isEmergencyActive ? 'text-cyan-300 bg-slate-900/90 border-white/15 shadow-inner' : 'text-slate-700 bg-slate-100 border-slate-200'}`}>
-                "{secretPhrase}"
-              </span>
-            </div>
-          </div>
-
-          {/* Live Voice Audio Transcript Feedback */}
-          {isListening && (
-            <div className={`flex items-center gap-2 text-[11px] font-mono px-3 py-1 rounded-xl border truncate max-w-full sm:max-w-xs ${isEmergencyActive ? 'text-slate-200 bg-slate-900/90 border-white/15' : 'text-slate-600 bg-slate-100 border-slate-200'}`}>
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping shrink-0" />
-              <span className="truncate italic">{transcript || 'Listening...'}</span>
-            </div>
-          )}
         </div>
       </Card>
 
-      {/* Main Grid: Interactive Map (8 Cols) & Trip Details (4 Cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Interactive Map View */}
-        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl p-2.5 shadow-card space-y-2">
-          <div className="flex items-center justify-between px-2 pt-1">
-            <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900 font-display">
-              <Navigation className="w-4 h-4 text-rose-600" />
-              <span>Live route map</span>
-            </div>
-            <div className="flex items-center gap-2 text-[11px] text-slate-500 font-medium">
-              <span className={`w-2.5 h-2.5 rounded-full ${isEmergencyActive ? 'bg-rose-600 animate-ping' : 'bg-cyan-500 animate-ping'}`} />
-              <span className="font-semibold text-slate-700">OSRM Road Routing Active</span>
-            </div>
-          </div>
-
-          <div className="h-[440px] lg:h-[calc(100vh-310px)] min-h-[380px] rounded-xl overflow-hidden border border-slate-200 relative">
+      {/* Main Grid: Interactive Map First (8 Cols) & Compact Trip Details (4 Cols) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+        {/* Interactive Map View — Immediately visible on mobile */}
+        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl p-2 shadow-card">
+          <div className="h-[320px] sm:h-[420px] lg:h-[calc(100vh-280px)] min-h-[300px] rounded-xl overflow-hidden border border-slate-200 relative">
             <MapContainer
               center={startLatLng}
               zoom={13}
@@ -601,7 +620,7 @@ export const OngoingJourneyMap = ({
             >
               <TileLayer
                 attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
               />
 
               <MapBoundsAdjuster bounds={mapBounds} />
@@ -675,71 +694,57 @@ export const OngoingJourneyMap = ({
           </div>
         </div>
 
-        {/* Right Column: Journey Log Card Details */}
+        {/* Right Column: Compact Icon-Driven Trip Details */}
         <div className="lg:col-span-4 space-y-3">
-          <Card className="border-slate-200/80 space-y-3 shadow-card p-4">
-            <h3 className="text-sm font-extrabold text-slate-900 border-b border-slate-100 pb-2.5 flex items-center gap-2 font-display">
-              <Car className="w-4 h-4 text-rose-600" />
-              Journey Safety Telemetry
-            </h3>
-
-            <div className="space-y-3 text-xs">
-              <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 space-y-1">
-                <span className="text-slate-500 block text-[10px] font-extrabold uppercase tracking-wider font-display">Vehicle Info</span>
-                <p className="font-extrabold text-slate-900 font-display text-sm">{trip.vehicleType}</p>
-                {trip.numberPlate && (
-                  <p className="text-slate-600 font-semibold">Plate: <span className="font-mono text-slate-900 font-bold">{trip.numberPlate}</span></p>
-                )}
-                {trip.vehicleColor && (
-                  <p className="text-slate-500 font-medium">Color: {trip.vehicleColor}</p>
-                )}
+          <div className="grid grid-cols-2 lg:grid-cols-1 gap-2.5">
+            <div
+              title={`Vehicle: ${trip.vehicleType}${trip.vehicleColor ? ` (${trip.vehicleColor})` : ''}`}
+              className="glass-card p-3 rounded-2xl border border-slate-200/80 flex items-center gap-2.5 min-w-0"
+            >
+              <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                <Car className="w-4 h-4" />
               </div>
-
-              <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 space-y-1">
-                <span className="text-slate-500 block text-[10px] font-extrabold uppercase tracking-wider font-display">Est. Travel Duration</span>
-                <p className="font-extrabold text-slate-900 font-display text-sm flex items-center gap-1">
-                  <Clock className="w-4 h-4 text-amber-500" /> {trip.estimatedTimeMinutes} Minutes
-                </p>
-                <div className="pt-2 mt-2 border-t border-slate-200 flex items-center justify-between gap-2">
-                  <span className={`font-black font-mono text-base ${remainingSeconds === 0 ? 'text-rose-600' : 'text-slate-900'}`}>
-                    <Timer className="w-4 h-4 inline mr-1 text-rose-500" />
-                    {formatTimer(remainingSeconds)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (remainingSeconds === 0) setRemainingSeconds(estimatedDurationSeconds);
-                      setTimerActive((active) => !active);
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-extrabold transition-colors cursor-pointer"
-                  >
-                    {remainingSeconds === 0 ? <RotateCcw className="w-3 h-3" /> : timerActive ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                    {remainingSeconds === 0 ? 'Restart' : timerActive ? 'Pause' : 'Start Timer'}
-                  </button>
-                </div>
+              <div className="min-w-0">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Vehicle</span>
+                <p className="text-xs font-extrabold text-slate-900 truncate">{trip.vehicleType}</p>
               </div>
-
-              {trip.driverDescription && (
-                <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 space-y-1">
-                  <span className="text-slate-500 block text-[10px] uppercase tracking-wider font-display">Driver / Journey Notes</span>
-                  <p className="text-slate-700 font-medium leading-relaxed">{trip.driverDescription}</p>
-                </div>
-              )}
-
-              {trip.photoUrl && (
-                <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 space-y-2">
-                  <span className="text-slate-500 block text-[10px] font-extrabold uppercase tracking-wider font-display flex items-center gap-1">
-                    <Camera className="w-3.5 h-3.5 text-rose-600" /> Vehicle Check-in Photo
-                  </span>
-                  <img
-                    src={trip.photoUrl}
-                    alt="Vehicle check-in photo"
-                    className="w-full h-36 object-cover rounded-xl border border-slate-200 shadow-2xs"
-                  />
-                </div>
-              )}
             </div>
-          </Card>
+
+            <div
+              title={`Plate: ${trip.numberPlate || 'N/A'}`}
+              className="glass-card p-3 rounded-2xl border border-slate-200/80 flex items-center gap-2.5 min-w-0"
+            >
+              <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                <Shield className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Plate</span>
+                <p className="text-xs font-extrabold text-slate-900 font-mono truncate">
+                  {trip.numberPlate || 'Not set'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {trip.driverDescription && (
+            <div className="glass-card p-3 rounded-2xl border border-slate-200/80 text-xs space-y-1">
+              <span className="text-slate-400 block text-[10px] font-bold uppercase tracking-wider">Driver Notes</span>
+              <p className="text-slate-700 font-medium leading-relaxed">{trip.driverDescription}</p>
+            </div>
+          )}
+
+          {trip.photoUrl && (
+            <div className="glass-card p-3 rounded-2xl border border-slate-200/80 space-y-2">
+              <span className="text-slate-400 block text-[10px] font-bold uppercase tracking-wider flex items-center gap-1">
+                <Camera className="w-3.5 h-3.5 text-rose-600" /> Check-in Photo
+              </span>
+              <img
+                src={trip.photoUrl}
+                alt="Vehicle check-in"
+                className="w-full h-32 object-cover rounded-xl border border-slate-200"
+              />
+            </div>
+          )}
         </div>
       </div>
 

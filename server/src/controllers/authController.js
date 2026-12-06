@@ -302,26 +302,37 @@ export const updateUserSafetyStatus = async (req, res, next) => {
       const title = `⚠️ Commuter Feeling Unsafe: ${user.name}`;
       const message = `${user.name} reported feeling unsafe. Please check out on them immediately with their location.`;
 
-      // Save notification to DB for all guardians
+      // Deduplicate: reuse an existing unresolved FEELING_UNSAFE warning for the same recipient + sender
+      const sevenDaysLater = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
       const createdNotifications = await Promise.all(
         recipients.map((recipientId) =>
-          Notification.create({
-            recipientId,
-            senderId: user._id,
-            tripId: activeTrip?._id,
-            type: 'WARNING',
-            notificationType: 'FEELING_UNSAFE',
-            title,
-            message,
-            commuterName: user.name,
-            senderName: user.name,
-            destination: activeTrip?.destination || 'N/A',
-            location: {
-              latitude: latitude || user.safetyStatusLocation?.latitude || 23.7808,
-              longitude: longitude || user.safetyStatusLocation?.longitude || 90.4068,
-              address: address || user.safetyStatusLocation?.address || 'Commuter current location',
+          Notification.findOneAndUpdate(
+            {
+              recipientId,
+              senderId: user._id,
+              notificationType: 'FEELING_UNSAFE',
+              resolvedAt: { $exists: false },
             },
-          })
+            {
+              $set: {
+                tripId: activeTrip?._id,
+                type: 'WARNING',
+                title,
+                message,
+                commuterName: user.name,
+                senderName: user.name,
+                destination: activeTrip?.destination || 'N/A',
+                isRead: false,
+                expiresAt: sevenDaysLater,
+                location: {
+                  latitude: latitude || user.safetyStatusLocation?.latitude || 23.7808,
+                  longitude: longitude || user.safetyStatusLocation?.longitude || 90.4068,
+                  address: address || user.safetyStatusLocation?.address || 'Commuter current location',
+                },
+              },
+            },
+            { upsert: true, new: true, setDefaultsOnInsert: true }
+          )
         )
       );
 
@@ -349,10 +360,11 @@ export const updateUserSafetyStatus = async (req, res, next) => {
         });
       }
     } else {
-      // Marked SAFE - Resolve all unresolved warning/emergency notifications for this commuter
+      // Marked SAFE - Resolve all unresolved warning/emergency notifications for this commuter (expire in 48h)
+      const fortyEightHoursLater = new Date(now.getTime() + 48 * 60 * 60 * 1000);
       await Notification.updateMany(
         { senderId: user._id, resolvedAt: { $exists: false } },
-        { $set: { resolvedAt: now, isRead: true } }
+        { $set: { resolvedAt: now, isRead: true, expiresAt: fortyEightHoursLater } }
       );
 
       const safePayload = {

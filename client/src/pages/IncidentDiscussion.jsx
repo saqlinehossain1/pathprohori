@@ -211,56 +211,46 @@ export const IncidentDiscussion = () => {
   const realDistanceText = calculateLiveDistanceText();
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto pb-28 md:pb-12 page-bottom-clearance">
-      {/* Clean Text Page Header matching other pages */}
-      <div className="mobile-page-header">
-        <div className="page-header-kicker inline-flex items-center gap-2 px-3 py-1 bg-rose-50 text-rose-700 rounded-full text-xs font-extrabold mb-2 border border-rose-200 shadow-2xs">
-          <MessageSquare className="w-3.5 h-3.5 text-rose-600" />
-          <span className="font-display">Community Safety Discussion</span>
-        </div>
-
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight font-display">
-              Incident Thread & Reports
-            </h1>
-            <p className="text-xs text-slate-500 mt-1 font-medium leading-relaxed">
-              Collaborative community hazard verification and real-time commuter discussion.
-            </p>
-          </div>
-
+    <div className="space-y-4 max-w-4xl mx-auto pb-4 animate-page-enter">
+      {/* Slim Top Thread Bar */}
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
+        <div className="flex items-center gap-2.5 min-w-0">
           <Link
             to="/live-danger-feed"
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl text-xs font-extrabold transition-all shadow-md shadow-slate-950/10 cursor-pointer font-display shrink-0"
+            title="Back to Threats Feed"
+            aria-label="Back to Threats Feed"
+            className="w-9 h-9 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center shrink-0 shadow-2xs transition-colors active:scale-95"
           >
-            <ArrowLeft className="w-4 h-4 text-rose-400" />
-            <span>Back to Live Feed</span>
+            <ArrowLeft className="w-4 h-4" />
           </Link>
+          <h1 className="text-base sm:text-xl font-black text-slate-900 tracking-tight font-display truncate">
+            Thread
+          </h1>
         </div>
+
+        {canManage && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowEditModal(true)}
+              title="Edit Incident Report"
+              aria-label="Edit Incident Report"
+              className="w-9 h-9 rounded-full bg-slate-900 hover:bg-slate-800 text-white flex items-center justify-center transition-all shadow-2xs cursor-pointer active:scale-95"
+            >
+              <Edit3 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleDeleteIncident}
+              title="Delete Report"
+              aria-label="Delete Report"
+              className="w-9 h-9 rounded-full bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 flex items-center justify-center transition-all cursor-pointer active:scale-95"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+        )}
       </div>
-
-      {/* Author Actions Bar */}
-      {canManage && (
-        <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => setShowEditModal(true)}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl text-xs font-extrabold transition-all shadow-xs cursor-pointer"
-          >
-            <Edit3 className="w-3.5 h-3.5" />
-            <span>Edit Incident Report</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleDeleteIncident}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3.5 py-2 bg-rose-50 text-rose-700 hover:bg-rose-100 rounded-2xl text-xs font-extrabold transition-all border border-rose-200 cursor-pointer"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>Delete Report</span>
-          </button>
-        </div>
-      )}
 
       {/* Main Incident Overview Hero Card */}
       <Card className="space-y-4 border-slate-200/80 shadow-card">

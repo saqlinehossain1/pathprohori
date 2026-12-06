@@ -2,13 +2,14 @@ import cron from 'node-cron';
 import { LocationLog } from '../models/LocationLog.js';
 import { Trip } from '../models/Trip.js';
 import { Incident } from '../models/Incident.js';
+import Notification from '../models/Notification.js';
+import { Emergency } from '../models/Emergency.js';
 import { deleteCloudinaryImage } from '../config/cloudinary.js';
 
 // Auto-Purge Expired Incidents & Delete Associated Cloudinary Images
 export const purgeExpiredIncidents = async () => {
   try {
     const now = new Date();
-    // Find incidents where expiresAt date is in the past
     const expiredIncidents = await Incident.find({
       expiresAt: { $lte: now },
     });
@@ -17,12 +18,10 @@ export const purgeExpiredIncidents = async () => {
       console.log(`[Incident Expiration Purge] Found ${expiredIncidents.length} expired report(s) to auto-delete...`);
 
       for (const incident of expiredIncidents) {
-        // Delete main Cloudinary report photo if present
         if (incident.imageUrl) {
           await deleteCloudinaryImage(incident.imageUrl);
         }
 
-        // Delete any comment photos if present
         if (Array.isArray(incident.comments)) {
           for (const comment of incident.comments) {
             if (comment.imageUrl) {
@@ -31,7 +30,6 @@ export const purgeExpiredIncidents = async () => {
           }
         }
 
-        // Permanently delete incident from MongoDB database
         await Incident.findByIdAndDelete(incident._id);
         console.log(`[Incident Expiration Purge] Purged incident '${incident.title}' (ID: ${incident._id}) and associated Cloudinary assets.`);
       }
@@ -41,53 +39,131 @@ export const purgeExpiredIncidents = async () => {
   }
 };
 
+// Auto-Purge Journey Logs (Trips + LocationLogs + Cloudinary assets) older than 48 hours
+export const purgeExpiredTrips = async () => {
+  try {
+    const now = new Date();
+    const fortyEightHoursAgo = new Date(now.getTime() - 48 * 60 * 60 * 1000);
+
+    const expiredTrips = await Trip.find({
+      $or: [
+        { expiresAt: { $lte: now } },
+        { createdAt: { $lt: fortyEightHoursAgo } },
+      ],
+    });
+
+    if (expiredTrips.length === 0) {
+      console.log('[Privacy Data Eraser] No journey logs older than 48 hours found.');
+      return { deletedTrips: 0, deletedLogs: 0 };
+    }
+
+    const tripIds = expiredTrips.map((t) => t._id);
+
+    for (const trip of expiredTrips) {
+      if (trip.photoUrl) {
+        await deleteCloudinaryImage(trip.photoUrl).catch(() => {});
+      }
+      if (Array.isArray(trip.evidence?.photos)) {
+        for (const photo of trip.evidence.photos) {
+          if (photo?.url) {
+            await deleteCloudinaryImage(photo.url).catch(() => {});
+          }
+        }
+      }
+    }
+
+    const logResult = await LocationLog.deleteMany({ trip: { $in: tripIds } });
+    const tripResult = await Trip.deleteMany({ _id: { $in: tripIds } });
+
+    console.log(
+      `[Privacy Data Eraser] Purged ${tripResult.deletedCount} journey(s) and ${logResult.deletedCount} location log(s) older than 48 hours.`
+    );
+
+    return {
+      deletedTrips: tripResult.deletedCount || 0,
+      deletedLogs: logResult.deletedCount || 0,
+    };
+  } catch (error) {
+    console.error('[Privacy Data Eraser Error]', error.message);
+    return { deletedTrips: 0, deletedLogs: 0, error: error.message };
+  }
+};
+
+// Auto-Purge Expired Notifications (7d / 48h after resolve) & Resolved Emergencies (7d)
+export const purgeExpiredNotificationsAndEmergencies = async () => {
+  try {
+    const now = new Date();
+    const fortyEightHoursAgo = new Date(now.getTime() - 48 * 60 * 60 * 1000);
+    const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+
+    // 1. Purge expired or stale Notification documents
+    const notifResult = await Notification.deleteMany({
+      $or: [
+        { expiresAt: { $lte: now } },
+        { resolvedAt: { $lte: fortyEightHoursAgo } },
+        { createdAt: { $lt: sevenDaysAgo } },
+      ],
+    });
+
+    // 2. Purge resolved Emergency records older than 7 days (cleaning Cloudinary evidence first)
+    const expiredEmergencies = await Emergency.find({
+      status: 'RESOLVED',
+      $or: [
+        { expiresAt: { $lte: now } },
+        { resolvedAt: { $lt: sevenDaysAgo } },
+        { resolvedAt: { $exists: false }, createdAt: { $lt: sevenDaysAgo } },
+      ],
+    });
+
+    for (const emg of expiredEmergencies) {
+      if (Array.isArray(emg.evidence?.photos)) {
+        for (const photo of emg.evidence.photos) {
+          if (photo?.url) {
+            await deleteCloudinaryImage(photo.url).catch(() => {});
+          }
+        }
+      }
+    }
+
+    let deletedEmergencies = 0;
+    if (expiredEmergencies.length > 0) {
+      const emgIds = expiredEmergencies.map((e) => e._id);
+      const emgResult = await Emergency.deleteMany({ _id: { $in: emgIds } });
+      deletedEmergencies = emgResult.deletedCount || 0;
+    }
+
+    if (notifResult.deletedCount > 0 || deletedEmergencies > 0) {
+      console.log(
+        `[Notification Retention Purge] Purged ${notifResult.deletedCount} notification(s) and ${deletedEmergencies} resolved emergency record(s).`
+      );
+    }
+
+    return {
+      deletedNotifications: notifResult.deletedCount || 0,
+      deletedEmergencies,
+    };
+  } catch (error) {
+    console.error('[Notification Retention Purge Error]', error.message);
+    return { deletedNotifications: 0, deletedEmergencies: 0, error: error.message };
+  }
+};
+
 export const startPrivacyCron = () => {
-  // 1. Run Expired Incident & Cloudinary Purge once immediately on startup
+  // 1. Run Expired Incident, 48-Hour Journey, and Notification Retention Purges on startup
   purgeExpiredIncidents();
+  purgeExpiredTrips();
+  purgeExpiredNotificationsAndEmergencies();
 
   // 2. Schedule Expired Incident Purge every 5 minutes
   cron.schedule('*/5 * * * *', async () => {
     await purgeExpiredIncidents();
   });
 
-  // 3. Scheduled 48-Hour Historical Trip Coordinate Purge (Runs daily at Midnight 00:00)
-  cron.schedule('0 0 * * *', async () => {
-    try {
-      console.log('[Privacy Data Eraser] Running 48-Hour Historical Coordinate Purge Routine...');
-      
-      const fortyEightHoursAgo = new Date(Date.now() - 48 * 60 * 60 * 1000);
-
-      // Find completed safe trips older than 48 hours
-      const oldCompletedTrips = await Trip.find({
-        status: 'COMPLETED',
-        completedAt: { $lt: fortyEightHoursAgo },
-        safeTripPurged: false,
-      });
-
-      const tripIds = oldCompletedTrips.map((t) => t._id);
-
-      if (tripIds.length > 0) {
-        // Permanently purge precise coordinate logs
-        const result = await LocationLog.deleteMany({
-          trip: { $in: tripIds },
-        });
-
-        // Mark trips as purged
-        await Trip.updateMany(
-          { _id: { $in: tripIds } },
-          { safeTripPurged: true }
-        );
-
-        console.log(
-          `[Privacy Data Eraser] Purged ${result.deletedCount} precise coordinate logs for ${tripIds.length} safe trips older than 48 hours.`
-        );
-      } else {
-        console.log('[Privacy Data Eraser] No completed safe trip logs older than 48 hours found.');
-      }
-    } catch (error) {
-      console.error('[Privacy Data Eraser Error]', error.message);
-    }
+  // 3. Schedule 48-Hour Journey Log & Notification Retention Purge every 15 minutes
+  cron.schedule('*/15 * * * *', async () => {
+    await purgeExpiredTrips();
+    await purgeExpiredNotificationsAndEmergencies();
   });
 
-  console.log('[Cron Job] Privacy Data Eraser & Incident Cloudinary Purge initialized.');
+  console.log('[Cron Job] Privacy Data Eraser (48h Trip Purge), Notification Retention & Incident Purge initialized.');
 };

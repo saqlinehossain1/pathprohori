@@ -15,13 +15,14 @@ export const NotificationProvider = ({ children }) => {
 
     const fetchInitialEmergencies = async () => {
       try {
+        let combined = [];
         const response = await API.get('/emergency');
         if (Array.isArray(response.data)) {
           // Filter out emergencies triggered by the logged-in user themselves
           const guardianAlerts = response.data.filter(
             (n) => n.user?.id !== user._id && n.user?._id !== user._id
           );
-          setNotifications(guardianAlerts);
+          combined = [...guardianAlerts];
         }
         const warningResponse = await API.get('/notifications');
         if (Array.isArray(warningResponse.data)) {
@@ -39,8 +40,21 @@ export const NotificationProvider = ({ children }) => {
             status: item.resolvedAt ? 'RESOLVED' : 'ACTIVE',
             read: item.isRead,
           }));
-          setNotifications((current) => [...warnings, ...current]);
+          combined = [...combined, ...warnings];
         }
+
+        // Deduplicate and sort newest-first so resolved panic alerts stay at the top in chronological order
+        const seen = new Set();
+        const deduped = combined.filter((item) => {
+          const key = String(item.id || item.emergencyId || '');
+          if (!key || seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        deduped.sort(
+          (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+        );
+        setNotifications(deduped);
       } catch (err) {
         console.warn('[NotificationContext] Initial emergency fetch error:', err.message);
       }
@@ -94,7 +108,13 @@ export const NotificationProvider = ({ children }) => {
         );
         if (existingIdx !== -1) {
           const updated = [...prev];
-          updated[existingIdx] = newNotification;
+          const existing = updated[existingIdx];
+          updated[existingIdx] = {
+            ...existing,
+            ...newNotification,
+            trackingToken: newNotification.trackingToken || existing.trackingToken,
+            trackingUrl: newNotification.trackingUrl || existing.trackingUrl,
+          };
           return updated;
         }
         return [newNotification, ...prev];
@@ -160,7 +180,13 @@ export const NotificationProvider = ({ children }) => {
         );
         if (existingIdx !== -1) {
           const updated = [...prev];
-          updated[existingIdx] = newNotif;
+          const existing = updated[existingIdx];
+          updated[existingIdx] = {
+            ...existing,
+            ...newNotif,
+            trackingToken: newNotif.trackingToken || existing.trackingToken,
+            trackingUrl: newNotif.trackingUrl || existing.trackingUrl,
+          };
           return updated;
         }
         return [newNotif, ...prev];

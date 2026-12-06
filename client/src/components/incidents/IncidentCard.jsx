@@ -103,7 +103,7 @@ export const IncidentCard = ({ incident, onVote, onEdit, onDelete }) => {
   return (
     <div
       onClick={handleCardClick}
-      className="p-4 sm:p-5 space-y-3.5 hover:border-slate-300/90 transition-all cursor-pointer bg-white border border-slate-200/90 rounded-2xl shadow-soft hover-lift relative"
+      className="bento-container p-4 space-y-3 hover:border-slate-300/90 transition-all cursor-pointer border border-white/90 shadow-card relative animate-fade-up"
     >
       {/* Header Info */}
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -272,10 +272,11 @@ export const IncidentCard = ({ incident, onVote, onEdit, onDelete }) => {
         <Link
           to={`/incident/${incident._id}`}
           onClick={(e) => e.stopPropagation()}
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-900 hover:text-white border border-slate-200 text-slate-800 rounded-xl text-xs font-semibold transition-all shadow-2xs active:scale-95"
+          title="Open Thread Discussion"
+          className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-900 hover:text-white border border-slate-200 text-slate-800 rounded-full text-xs font-bold transition-all shadow-2xs active:scale-95"
         >
           <MessageSquare className="w-3.5 h-3.5" />
-          <span>Discussion ({incident.comments?.length || 0})</span>
+          <span>{incident.comments?.length || 0}</span>
         </Link>
       </div>
     </div>

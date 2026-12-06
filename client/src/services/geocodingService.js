@@ -107,6 +107,79 @@ export const reverseGeocode = async (lat, lng) => {
   return `Location near ${numLat.toFixed(4)}° N, ${numLng.toFixed(4)}° E`;
 };
 
+const STREET_OR_HOUSE_REGEX =
+  /\b(house|plot|flat|floor|road|rd|street|st|lane|ln|avenue|ave|block|sector|sec)\b|^\d+$/i;
+
+const extractCleanAreaFromDisplayName = (displayName) => {
+  if (!displayName) return '';
+  const parts = String(displayName)
+    .split(',')
+    .map((p) => translateLocation(p.trim()) || p.trim())
+    .filter(
+      (p) =>
+        p &&
+        !/^bangladesh$/i.test(p) &&
+        !/^dhaka division$/i.test(p) &&
+        !/^dhaka metropolitan$/i.test(p) &&
+        !/^\d{4}$/.test(p) &&
+        !STREET_OR_HOUSE_REGEX.test(p)
+    );
+
+  const nonCity = parts.find((p) => !/^dhaka$/i.test(p));
+  return nonCity || parts[0] || '';
+};
+
+/**
+ * Resolves lat/lng to a concise neighborhood/area name (e.g. "Middle Badda", "Baridhara", "Bashundhara R/A").
+ */
+export const reverseGeocodeArea = async (lat, lng) => {
+  if (!lat || !lng) return 'Dhaka';
+  const numLat = Number(lat);
+  const numLng = Number(lng);
+
+  // 1. Nominatim zoom=14 (suburb / neighbourhood level)
+  try {
+    const nomRes = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${numLat}&lon=${numLng}&zoom=14&accept-language=en`
+    );
+    if (nomRes.ok) {
+      const nomData = await nomRes.json();
+      const addr = nomData?.address || {};
+      const area =
+        addr.neighbourhood ||
+        addr.suburb ||
+        addr.quarter ||
+        addr.residential ||
+        addr.city_district ||
+        addr.town ||
+        addr.village ||
+        nomData?.name;
+      const clean = translateLocation(area) || area;
+      if (clean && !/^dhaka$/i.test(clean)) {
+        return clean;
+      }
+    }
+  } catch (_) {}
+
+  // 2. BigDataCloud locality
+  try {
+    const bdcRes = await fetch(
+      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${numLat}&longitude=${numLng}&localityLanguage=en`
+    );
+    if (bdcRes.ok) {
+      const bdcData = await bdcRes.json();
+      const area = translateLocation(bdcData.locality) || bdcData.locality;
+      if (area && !/^dhaka$/i.test(area)) {
+        return area;
+      }
+    }
+  } catch (_) {}
+
+  // 3. Fallback: parse area segment from full reverseGeocode
+  const full = await reverseGeocode(numLat, numLng);
+  return extractCleanAreaFromDisplayName(full) || 'Dhaka';
+};
+
 /**
  * Searches for places matching a text query in Bangladesh.
  */
@@ -149,6 +222,7 @@ export const searchPlaces = async (query, limit = 5) => {
 
 export default {
   reverseGeocode,
+  reverseGeocodeArea,
   searchPlaces,
   translateLocation,
 };

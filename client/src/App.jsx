@@ -10,6 +10,7 @@ import { PageTransition } from './components/layout/PageTransition';
 import { GuardianEmergencyModal } from './components/emergency/GuardianEmergencyModal';
 import { GlobalVoiceAlarmModal } from './components/voice/GlobalVoiceAlarmModal';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { SafetyChatbotWidget } from './components/common/SafetyChatbotWidget';
 
 import { Login } from './pages/Login';
 import { Register } from './pages/Register';
@@ -36,27 +37,47 @@ export const App = () => {
     );
   }
 
+  // Non-logged-in view (Login, Register)
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-reference-ambient flex flex-col justify-center items-center text-slate-900 font-sans p-4">
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
+          <Route path="*" element={<Navigate to="/login" replace />} />
+        </Routes>
+      </div>
+    );
+  }
+
   return (
-    <div className="h-screen flex flex-col bg-app-ambient text-slate-900 font-sans overflow-hidden">
-      {user && <Header />}
-      {user && (
-        <ErrorBoundary>
-          <GuardianEmergencyModal />
-          <GlobalVoiceAlarmModal />
-        </ErrorBoundary>
-      )}
+    <div className="min-h-screen w-full bg-reference-ambient flex items-center justify-center p-0 lg:p-4 xl:p-5 relative overflow-hidden font-sans text-slate-900">
+      {/* Background Watermark & Decorative Forms (Inspired by Reference Image 1) */}
+      <div className="hidden xl:block absolute -bottom-6 -left-6 select-none pointer-events-none text-[130px] font-black text-rose-900/[0.035] tracking-tighter font-display z-0">
+        PathProhori
+      </div>
+      <div className="hidden xl:block absolute top-6 right-10 select-none pointer-events-none w-96 h-96 rounded-full bg-gradient-to-br from-rose-400/[0.04] to-transparent blur-3xl z-0" />
 
-      <div className="flex-1 flex w-full overflow-hidden min-h-0 relative z-10">
-        {user && <Sidebar />}
+      {/* Global Modals */}
+      <ErrorBoundary>
+        <GuardianEmergencyModal />
+        <GlobalVoiceAlarmModal />
+      </ErrorBoundary>
 
-        <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
-          <main className="app-main-content flex-1 min-w-0 overflow-y-auto bg-transparent px-3 pt-3 pb-36 sm:px-6 sm:pt-6 sm:pb-32 md:p-8 md:pb-16 custom-scrollbar">
+      {/* Floating Application Shell (Strict Reference Image 1 Architecture) */}
+      <div className="floating-app-shell w-full max-w-[1640px] h-[100dvh] lg:h-[calc(100vh-2.5rem)] rounded-none lg:rounded-[30px] overflow-hidden flex flex-col md:flex-row shadow-2xl relative z-10">
+        {/* Left Column: Styled Reference Sidebar */}
+        <Sidebar />
+
+        {/* Right Column: White Content Surface */}
+        <div className="flex-1 flex flex-col min-w-0 bg-white h-full overflow-hidden relative">
+          {/* Main Content Internal Header */}
+          <Header />
+
+          {/* Scrollable Page Body with Clean Whitespace */}
+          <main className="app-main-content dashboard-surface flex-1 min-w-0 overflow-y-auto px-4 pt-4 pb-32 sm:px-6 sm:pt-6 sm:pb-28 md:p-8 md:pb-12 custom-scrollbar">
             <PageTransition>
               <Routes>
-                <Route path="/track/:token" element={<PublicLiveTracking />} />
-                <Route path="/login" element={!user ? <Login /> : <Navigate to="/" replace />} />
-                <Route path="/register" element={!user ? <Register /> : <Navigate to="/" replace />} />
-
                 <Route
                   path="/"
                   element={
@@ -113,17 +134,21 @@ export const App = () => {
                     </ProtectedRoute>
                   }
                 />
-
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </PageTransition>
           </main>
 
+          {/* Clean Footer Inside Shell */}
           <Footer />
         </div>
       </div>
 
-      {user && <MobileBottomNav />}
+      {/* Floating AI Safety Assistant Widget */}
+      <SafetyChatbotWidget />
+
+      {/* Mobile Bottom Navigation Dock */}
+      <MobileBottomNav />
     </div>
   );
 };

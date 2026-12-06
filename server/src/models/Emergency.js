@@ -59,6 +59,10 @@ const emergencySchema = new mongoose.Schema(
             type: Date,
         },
 
+        expiresAt: {
+            type: Date,
+        },
+
         evidence: {
             photos: [
                 {
@@ -93,5 +97,8 @@ const emergencySchema = new mongoose.Schema(
         timestamps: true,
     }
 );
+
+emergencySchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+emergencySchema.index({ user: 1, createdAt: -1 });
 
 export const Emergency = mongoose.model('Emergency', emergencySchema);

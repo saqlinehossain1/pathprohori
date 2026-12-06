@@ -269,326 +269,369 @@ export const Notifications = () => {
   };
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto pb-28 md:pb-12 animate-page-enter page-bottom-clearance">
-      {/* Clean Incident Operations Header */}
-      <div className="mobile-page-header flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/80 pb-4">
-        <div>
-          <div className="page-header-kicker inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-red-50 text-red-700 rounded-md text-[11px] font-bold mb-1.5 border border-red-200 shadow-2xs">
-            <Siren className="w-3.5 h-3.5 text-red-600 animate-pulse" />
-            <span>Emergency Dispatch Feed</span>
+    <div className="w-full min-w-0 max-w-4xl mx-auto space-y-4 pb-4 animate-page-enter">
+      {/* Slim Mobile-First Header */}
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/70 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center shrink-0 shadow-2xs">
+            <Siren className="w-4 h-4 animate-pulse" />
           </div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight font-display">
-            Incident Alerts & SOS Signals
-          </h1>
-          <p className="text-xs text-slate-500 mt-1 font-medium leading-relaxed max-w-2xl">
-            Real-time distress events, reverse-geocoded coordinates, and continuous guardian notifications.
-          </p>
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="text-lg sm:text-2xl font-black text-slate-900 tracking-tight font-display truncate">
+              Alerts
+            </h1>
+            <span className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-black text-slate-700 whitespace-nowrap shrink-0">
+              {notifications.length}
+            </span>
+          </div>
         </div>
 
-        {/* Mark All Read Button */}
         {notifications.length > 0 && unreadCount > 0 && (
-          <div className="shrink-0">
-            <button
-              onClick={handleMarkAllAsRead}
-              disabled={markingAllRead}
-              className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition-all shadow-xs active:scale-[0.98] flex items-center gap-1.5 cursor-pointer"
-            >
-              <CheckCheck className="w-4 h-4 text-emerald-400" />
-              <span>{markingAllRead ? 'Marking...' : 'Mark All Read'}</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={handleMarkAllAsRead}
+            disabled={markingAllRead}
+            title="Mark all notifications as read"
+            className="h-9 px-3 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-full transition-all shadow-2xs active:scale-95 flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <CheckCheck className="w-3.5 h-3.5 text-emerald-400" />
+            <span className="hidden sm:inline">{markingAllRead ? 'Marking...' : 'Mark All Read'}</span>
+          </button>
         )}
       </div>
 
-      {/* Filter Tabs */}
-      <div className="flex items-center gap-2 bg-white border border-slate-200/90 rounded-2xl p-1.5 text-xs overflow-x-auto shadow-2xs">
+      {/* Responsive 3-Column Segmented Filter Pills (Never overflows or clips) */}
+      <div className="grid grid-cols-3 gap-1 p-1 bg-white/90 border border-slate-200/90 rounded-full text-[11px] sm:text-xs shadow-2xs w-full">
         <button
+          type="button"
           onClick={() => setActiveFilter('ALL')}
-          className={`px-3.5 py-2 rounded-xl font-bold transition-all cursor-pointer active:scale-95 font-display ${
+          className={`py-2 px-1.5 sm:px-3 rounded-full font-bold transition-all duration-200 cursor-pointer active:scale-95 whitespace-nowrap text-center truncate font-display ${
             activeFilter === 'ALL'
               ? 'bg-slate-900 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          All Alerts ({notifications.length})
+          All ({notifications.length})
         </button>
 
         <button
+          type="button"
           onClick={() => setActiveFilter('UNREAD')}
-          className={`px-3.5 py-2 rounded-xl font-bold transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 font-display ${
+          className={`py-2 px-1.5 sm:px-3 rounded-full font-bold transition-all duration-200 cursor-pointer flex items-center justify-center gap-1 active:scale-95 whitespace-nowrap truncate font-display ${
             activeFilter === 'UNREAD'
-              ? 'bg-red-600 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              ? 'bg-rose-600 text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <span className="w-2 h-2 rounded-full bg-current animate-pulse" />
-          <span>Active SOS ({activeCount})</span>
+          <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse shrink-0" />
+          <span className="truncate">Active ({activeCount})</span>
         </button>
 
         <button
+          type="button"
           onClick={() => setActiveFilter('RESOLVED')}
-          className={`px-3.5 py-2 rounded-xl font-bold transition-all cursor-pointer active:scale-95 font-display ${
+          className={`py-2 px-1.5 sm:px-3 rounded-full font-bold transition-all duration-200 cursor-pointer active:scale-95 whitespace-nowrap text-center truncate font-display ${
             activeFilter === 'RESOLVED'
-              ? 'bg-emerald-700 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
           }`}
         >
           Resolved ({resolvedCount})
         </button>
       </div>
 
-      {/* Notifications List or Empty State */}
-      {filteredNotifications.length === 0 ? (
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-12 text-center space-y-3.5 shadow-soft">
-          <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 mx-auto flex items-center justify-center border border-emerald-200/80 shadow-2xs">
-            <ShieldCheck className="w-7 h-7" />
+      {/* Smoothly Transitioning Tab Content */}
+      <div key={activeFilter} className="animate-fade-up w-full min-w-0">
+        {filteredNotifications.length === 0 ? (
+          <div className="bento-container p-8 sm:p-10 text-center space-y-3 shadow-card border border-white/80 w-full">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 mx-auto flex items-center justify-center border border-emerald-200/80 shadow-2xs">
+              <ShieldCheck className="w-6 h-6" />
+            </div>
+
+            <div className="space-y-1 max-w-xs mx-auto">
+              <h2 className="text-base font-extrabold text-slate-900 font-display">
+                {activeFilter === 'RESOLVED'
+                  ? 'No Resolved Alerts'
+                  : activeFilter === 'UNREAD'
+                  ? 'No Active SOS Signals'
+                  : 'All Commuters Safe'}
+              </h2>
+              <p className="text-xs text-slate-500 font-medium leading-relaxed">
+                {activeFilter === 'RESOLVED'
+                  ? 'Resolved alerts will appear here.'
+                  : activeFilter === 'UNREAD'
+                  ? 'No active distress signals right now.'
+                  : 'Live SOS and safety alerts will appear here.'}
+              </p>
+            </div>
           </div>
+        ) : (
+          <div className="space-y-3 w-full min-w-0">
+            {filteredNotifications.map((notif) => {
+              const isUnread = !notif.read;
+              const lat = notif.location?.latitude ?? notif.location?.lat ?? notif.latitude;
+              const lng = notif.location?.longitude ?? notif.location?.lng ?? notif.longitude;
+              const hasCoords = typeof lat === 'number' && typeof lng === 'number' && !isNaN(lat) && !isNaN(lng);
+              const mapUrl = hasCoords ? `https://www.google.com/maps?q=${lat},${lng}` : '#';
 
-          <div className="space-y-1.5 max-w-sm mx-auto">
-            <h2 className="text-lg font-extrabold text-slate-900 font-display">
-              {activeFilter === 'RESOLVED' ? 'No Resolved Alerts' : activeFilter === 'UNREAD' ? 'No Active Emergency Signals' : 'All Monitored Commuters Are Safe'}
-            </h2>
-            <p className="text-xs text-slate-500 font-medium leading-relaxed">
-              {activeFilter === 'RESOLVED'
-                ? 'Resolved false alarms and concluded emergency responses will be logged here.'
-                : activeFilter === 'UNREAD'
-                  ? 'There are no active emergency signals requiring intervention at this time.'
-                  : 'Emergency history and live SOS signals will appear here automatically.'}
-            </p>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {filteredNotifications.map((notif) => {
-            const isUnread = !notif.read;
-            const lat = notif.location?.latitude ?? notif.location?.lat ?? notif.latitude;
-            const lng = notif.location?.longitude ?? notif.location?.lng ?? notif.longitude;
-            const hasCoords = typeof lat === 'number' && typeof lng === 'number' && !isNaN(lat) && !isNaN(lng);
-            const mapUrl = hasCoords ? `https://www.google.com/maps?q=${lat},${lng}` : '#';
+              const commuterName = notif.user?.name || 'Commuter';
+              const commuterPhone = notif.user?.phone || '';
+              const isResolved = notif.status === 'RESOLVED';
+              const isSilentDuress =
+                !isResolved &&
+                (notif.alertType === 'SILENT_DURESS' ||
+                  notif.type === 'SILENT_DURESS' ||
+                  notif.severity === 'CRITICAL');
+              const isUnsafeWarning =
+                !isResolved &&
+                (notif.alertType === 'FEELING_UNSAFE' || notif.type === 'FEELING_UNSAFE');
 
-            const commuterName = notif.user?.name || 'Commuter';
-            const commuterPhone = notif.user?.phone || '';
-            const isResolved = notif.status === 'RESOLVED';
+              return (
+                <div
+                  key={notif.id}
+                  className={`w-full min-w-0 p-3.5 sm:p-4 rounded-2xl border transition-all duration-200 relative overflow-hidden ${
+                    isSilentDuress
+                      ? 'bg-gradient-to-br from-slate-950 via-rose-950 to-slate-950 text-white border-2 border-rose-500 shadow-[0_12px_35px_-5px_rgba(225,29,72,0.45)] ring-2 ring-rose-500/30'
+                      : !isResolved
+                      ? 'bento-container border-rose-300 shadow-card bg-white/95'
+                      : 'bento-container border-white/90 shadow-2xs bg-white/80'
+                  }`}
+                >
+                  {isUnread && !isResolved && (
+                    <div className={`absolute top-0 left-0 bottom-0 w-1.5 ${isSilentDuress ? 'bg-rose-500 animate-pulse' : 'bg-rose-600'}`} />
+                  )}
 
-            return (
-              <div
-                key={notif.id}
-                className={`p-5 rounded-2xl border transition-all relative overflow-hidden ${
-                  !isResolved
-                    ? 'bg-white border-2 border-red-300 shadow-soft hover-lift'
-                    : 'bg-white/80 border border-slate-200/90 shadow-2xs'
-                }`}
-              >
-                {/* Unread Indicator Bar */}
-                {isUnread && !isResolved && (
-                  <div className="absolute top-0 left-0 bottom-0 w-1.5 bg-red-600 rounded-l-2xl" />
-                )}
-
-                <div className="space-y-3">
-                  {/* Top Status & Timestamp Header */}
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-bold uppercase tracking-wider ${
-                          !isResolved
-                            ? notif.alertType === 'SILENT_DURESS'
-                              ? 'bg-red-700 text-white'
-                              : notif.alertType === 'FEELING_UNSAFE'
-                              ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                              : 'bg-red-600 text-white'
-                            : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                        }`}
-                      >
-                        {!isResolved ? (
-                          notif.alertType === 'FEELING_UNSAFE' ? (
-                            <AlertTriangle className="w-3.5 h-3.5 text-amber-700" />
+                  <div className="space-y-2.5 min-w-0">
+                    {/* Top Status & Timestamp */}
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider whitespace-nowrap shrink-0 ${
+                            isSilentDuress
+                              ? 'bg-rose-600 text-white border border-rose-400/50 animate-pulse shadow-sm'
+                              : !isResolved
+                              ? isUnsafeWarning
+                                ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                : 'bg-rose-600 text-white'
+                              : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                          }`}
+                        >
+                          {!isResolved ? (
+                            isUnsafeWarning ? (
+                              <AlertTriangle className="w-3 h-3 text-amber-700" />
+                            ) : (
+                              <Siren className="w-3 h-3 text-white" />
+                            )
                           ) : (
-                            <Siren className="w-3.5 h-3.5 text-white" />
-                          )
-                        ) : (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                        )}
-                        <span>
-                          {!isResolved
-                            ? notif.alertType === 'SILENT_DURESS'
-                              ? 'SILENT DURESS'
-                              : notif.alertType === 'FEELING_UNSAFE'
-                              ? 'FEELING UNSAFE'
-                              : 'ACTIVE SOS ALERT'
-                            : notif.alertType === 'FEELING_UNSAFE'
-                            ? 'COMMUTER MARKED SAFE'
-                            : 'FALSE ALARM RESOLVED'}
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                          )}
+                          <span>
+                            {isSilentDuress
+                              ? 'CRITICAL · SILENT DURESS'
+                              : !isResolved
+                              ? isUnsafeWarning
+                                ? 'UNSAFE'
+                                : 'ACTIVE SOS'
+                              : 'RESOLVED'}
+                          </span>
                         </span>
-                      </span>
 
-                      {isUnread && !isResolved && (
-                        <span className="px-1.5 py-0.2 bg-red-100 text-red-800 text-[10px] font-bold rounded">
-                          NEW
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                      <Clock className="w-3.5 h-3.5 text-slate-400" />
-                      <span>{formatDate(notif.timestamp)}</span>
-                    </div>
-                  </div>
-
-                  {/* Official Commuter & Signal Data Grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-0.5">
-                      <span className="text-[10px] font-bold uppercase text-slate-400 block tracking-wider">
-                        Commuter Details
-                      </span>
-                      <p className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
-                        {notif.user?.avatarUrl ? (
-                          <img src={notif.user.avatarUrl} alt="" className="w-5 h-5 rounded-full object-cover" />
-                        ) : (
-                          <User className="w-4 h-4 text-slate-500" />
+                        {isSilentDuress && (
+                          <span className="px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-[9px] font-black text-rose-200 uppercase tracking-wider whitespace-nowrap">
+                            Covert Escalation
+                          </span>
                         )}
-                        <span>{commuterName}</span>
-                      </p>
-                      {commuterPhone && (
-                        <p className="text-slate-600 font-mono text-xs mt-0.5">Contact: {commuterPhone}</p>
-                      )}
-                    </div>
 
-                    <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-0.5">
-                      <span className="text-[10px] font-bold uppercase text-slate-400 block tracking-wider">
-                        Incident Signal
-                      </span>
-                      <p className="text-slate-700 font-normal leading-snug">
-                        {notif.message || 'Emergency trigger initiated by commuter.'}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Precise Location & Landmark Strip */}
-                  <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1.5 text-xs">
-                    <div className="flex items-start gap-2.5 text-slate-800">
-                      <div className="w-6 h-6 rounded-md bg-white border border-slate-200 flex items-center justify-center shrink-0 mt-0.5">
-                        <MapPin className="w-3.5 h-3.5 text-rose-600" />
+                        {isUnread && !isResolved && !isSilentDuress && (
+                          <span className="w-2 h-2 rounded-full bg-rose-600 shrink-0" title="Unread" />
+                        )}
                       </div>
-                      <div className="flex-1 min-w-0">
-                        <span className="text-[10px] font-bold uppercase text-slate-400 block tracking-wider">
-                          Incident Location & Coordinates
-                        </span>
-                        <div className="text-slate-900 font-bold text-xs leading-snug mt-0.5">
-                          {hasCoords ? (
-                            <LocationName lat={lat} lng={lng} address={notif.location?.address} />
-                          ) : (
-                            <span className="text-slate-400 font-normal">Coordinates unavailable</span>
+
+                      <div className={`flex items-center gap-1 text-[10px] sm:text-[11px] font-medium whitespace-nowrap shrink-0 ${isSilentDuress ? 'text-rose-200/90' : 'text-slate-500'}`}>
+                        <Clock className={`w-3 h-3 shrink-0 ${isSilentDuress ? 'text-rose-300' : 'text-slate-400'}`} />
+                        <span>{formatDate(notif.timestamp)}</span>
+                      </div>
+                    </div>
+
+                    {/* Urgent Police Dispatch Banner for Silent Duress */}
+                    {isSilentDuress && (
+                      <div className="px-3 py-2 rounded-xl bg-rose-600/25 border border-rose-500/50 flex items-center gap-2 text-[11px] font-extrabold text-rose-100">
+                        <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0 animate-bounce" />
+                        <span>Silent Duress PIN used under coercion. Contact police (999) immediately!</span>
+                      </div>
+                    )}
+
+                    {/* Commuter + Message */}
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      {notif.user?.avatarUrl ? (
+                        <img
+                          src={notif.user.avatarUrl}
+                          alt={commuterName}
+                          className={`w-9 h-9 rounded-full object-cover border shrink-0 ${isSilentDuress ? 'border-rose-400' : 'border-slate-200'}`}
+                        />
+                      ) : (
+                        <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${isSilentDuress ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white'}`}>
+                          <User className="w-4 h-4" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className={`font-extrabold text-xs sm:text-sm truncate font-display ${isSilentDuress ? 'text-white' : 'text-slate-900'}`}>
+                            {commuterName}
+                          </p>
+                          {commuterPhone && (
+                            <span className={`text-[11px] font-mono truncate ${isSilentDuress ? 'text-rose-200' : 'text-slate-500'}`}>
+                              {commuterPhone}
+                            </span>
                           )}
                         </div>
+                        <p className={`text-xs font-medium leading-snug mt-0.5 break-words ${isSilentDuress ? 'text-rose-100/90' : 'text-slate-600'}`}>
+                          {notif.message || 'Emergency trigger initiated by commuter.'}
+                        </p>
                       </div>
                     </div>
 
-                    {hasCoords && (
-                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200 text-[11px] text-slate-500 font-mono">
-                        <div className="flex items-center gap-1.5">
-                          <Navigation className="w-3 h-3 text-slate-400 shrink-0" />
-                          <span>Coordinates: <strong className="text-slate-700">{lat.toFixed(5)}° N, {lng.toFixed(5)}° E</strong></span>
-                        </div>
-                        <span className="text-[10px] text-slate-400 font-sans">OpenStreetMap</span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Action Controls Bar with Clear Visual Hierarchy */}
-                  <div className="pt-2 border-t border-slate-200 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 text-xs">
-                    {/* PRIMARY ACTION: Live Tracking Stream Link */}
-                    {notif.trackingToken && !isResolved && (
-                      <a
-                        href={`/track/${notif.trackingToken}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="col-span-2 sm:col-span-1 py-2.5 px-3.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-                      >
-                        <Radio className="w-3.5 h-3.5 text-white animate-pulse shrink-0" />
-                        <span>Open Live Tracking</span>
-                        <ExternalLink className="w-3 h-3 shrink-0" />
-                      </a>
-                    )}
-
-                    {/* SECONDARY ACTIONS: Neutral / Outlined Styles */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const emergencyId = String(notif.emergencyId || notif.id);
-                        setExpandedEvidenceId(expandedEvidenceId === emergencyId ? null : emergencyId);
-                      }}
-                      className="py-2.5 px-3 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
+                    {/* Compact Location Strip */}
+                    <div
+                      className={`px-3 py-2 rounded-xl border flex items-center gap-2 text-xs min-w-0 overflow-hidden ${
+                        isSilentDuress
+                          ? 'bg-slate-900/80 border-rose-500/35 text-white'
+                          : 'bg-slate-50/90 border-slate-200/80 text-slate-800'
+                      }`}
                     >
-                      <HardDrive className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                      <span>Evidence Locker</span>
-                      {expandedEvidenceId === String(notif.emergencyId || notif.id) ? (
-                        <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                      <MapPin className={`w-3.5 h-3.5 shrink-0 ${isSilentDuress ? 'text-rose-400' : 'text-rose-600'}`} />
+                      <div className={`min-w-0 flex-1 font-semibold truncate ${isSilentDuress ? 'text-white [&_span]:text-white' : 'text-slate-800'}`}>
+                        {hasCoords ? (
+                          <LocationName lat={lat} lng={lng} address={notif.location?.address} />
+                        ) : (
+                          <span className="text-slate-400 font-normal">Location unavailable</span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Icon-First Action Bar */}
+                    <div className="pt-1 flex flex-wrap items-center gap-1.5 text-xs min-w-0">
+                      {(notif.trackingToken || notif.trackingUrl) && !isResolved && (
+                        <a
+                          href={notif.trackingToken ? `/track/${notif.trackingToken}` : notif.trackingUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Open Live Tracking Map"
+                          className="btn-glossy h-9 px-3 bg-rose-600 hover:bg-rose-700 text-white rounded-full text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
+                        >
+                          <Radio className="w-3.5 h-3.5 text-white animate-pulse shrink-0" />
+                          <span>Track</span>
+                          <ExternalLink className="w-3 h-3 shrink-0" />
+                        </a>
                       )}
-                    </button>
 
-                    {!isResolved && (
-                      <a
-                        href="tel:999"
-                        className="py-2.5 px-3 bg-white hover:bg-red-50 text-red-700 border border-red-200 rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-1.5 shadow-2xs"
-                      >
-                        <PhoneCall className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                        <span>Call 999</span>
-                      </a>
-                    )}
-
-                    {commuterPhone && !isResolved && (
-                      <a
-                        href={`tel:${commuterPhone}`}
-                        className="py-2.5 px-3 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-2xs"
-                      >
-                        <PhoneCall className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                        <span>Call Commuter</span>
-                      </a>
-                    )}
-
-                    {hasCoords && (
-                      <a
-                        href={mapUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="py-2.5 px-3 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-2xs"
-                      >
-                        <Navigation className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                        <span>Google Map</span>
-                        <ExternalLink className="w-3 h-3 text-slate-400 shrink-0" />
-                      </a>
-                    )}
-
-                    {!isResolved && user && (
                       <button
                         type="button"
-                        onClick={() => resolveAlert(notif)}
-                        disabled={resolvingId === String(notif.emergencyId || notif.id)}
-                        className="col-span-2 sm:col-span-1 py-2.5 px-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-xs cursor-pointer sm:ml-auto"
+                        onClick={() => {
+                          const emergencyId = String(notif.emergencyId || notif.id);
+                          setExpandedEvidenceId(expandedEvidenceId === emergencyId ? null : emergencyId);
+                        }}
+                        title="Evidence Locker"
+                        aria-label="Evidence Locker"
+                        className={`h-9 px-2.5 sm:px-3 border rounded-full text-xs font-bold transition-colors flex items-center gap-1 shadow-2xs cursor-pointer whitespace-nowrap ${
+                          isSilentDuress
+                            ? 'bg-slate-900 hover:bg-slate-800 text-white border-rose-500/40'
+                            : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
+                        }`}
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        <span>{resolvingId === String(notif.emergencyId || notif.id) ? 'Resolving...' : 'Mark Resolved'}</span>
+                        <HardDrive className={`w-3.5 h-3.5 shrink-0 ${isSilentDuress ? 'text-rose-300' : 'text-slate-600'}`} />
+                        <span className="hidden sm:inline">Evidence</span>
+                        {expandedEvidenceId === String(notif.emergencyId || notif.id) ? (
+                          <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                        )}
                       </button>
+
+                      {!isResolved && (
+                        <a
+                          href="tel:999"
+                          title="Call National Emergency 999"
+                          aria-label="Call 999"
+                          className={`h-9 px-2.5 border rounded-full text-xs font-bold transition-colors flex items-center gap-1 whitespace-nowrap ${
+                            isSilentDuress
+                              ? 'bg-white text-rose-700 border-white hover:bg-rose-50 shadow-sm'
+                              : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
+                          }`}
+                        >
+                          <PhoneCall className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                          <span>999</span>
+                        </a>
+                      )}
+
+                      {commuterPhone && !isResolved && (
+                        <a
+                          href={`tel:${commuterPhone}`}
+                          title={`Call ${commuterName}`}
+                          aria-label={`Call ${commuterName}`}
+                          className={`h-9 w-9 sm:w-auto sm:px-3 border rounded-full text-xs font-bold transition-colors flex items-center justify-center gap-1 shadow-2xs whitespace-nowrap ${
+                            isSilentDuress
+                              ? 'bg-slate-900 hover:bg-slate-800 text-white border-slate-700'
+                              : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
+                          }`}
+                        >
+                          <PhoneCall className={`w-3.5 h-3.5 shrink-0 ${isSilentDuress ? 'text-rose-300' : 'text-slate-600'}`} />
+                          <span className="hidden sm:inline">Call</span>
+                        </a>
+                      )}
+
+                      {hasCoords && (
+                        <a
+                          href={mapUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Open in Google Maps"
+                          aria-label="Open in Google Maps"
+                          className={`h-9 w-9 sm:w-auto sm:px-3 border rounded-full text-xs font-bold transition-colors flex items-center justify-center gap-1 shadow-2xs whitespace-nowrap ${
+                            isSilentDuress
+                              ? 'bg-slate-900 hover:bg-slate-800 text-white border-slate-700'
+                              : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          <Navigation className={`w-3.5 h-3.5 shrink-0 ${isSilentDuress ? 'text-rose-300' : 'text-slate-500'}`} />
+                          <span className="hidden sm:inline">Map</span>
+                        </a>
+                      )}
+
+                      {!isResolved && user && (
+                        <button
+                          type="button"
+                          onClick={() => resolveAlert(notif)}
+                          disabled={resolvingId === String(notif.emergencyId || notif.id)}
+                          title="Mark Alert Resolved"
+                          className={`h-9 px-3 rounded-full text-xs font-bold transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer ml-auto whitespace-nowrap ${
+                            isSilentDuress
+                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              : 'bg-slate-900 hover:bg-slate-800 text-white'
+                          }`}
+                        >
+                          <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${isSilentDuress ? 'text-white' : 'text-emerald-400'}`} />
+                          <span>{resolvingId === String(notif.emergencyId || notif.id) ? '...' : 'Resolve'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Expandable Evidence Locker Section */}
+                    {expandedEvidenceId === String(notif.emergencyId || notif.id) && (
+                      <div className="pt-3 mt-2 border-t border-slate-200 min-w-0 overflow-hidden">
+                        <EvidenceLockerViewer
+                          emergencyId={notif.emergencyId || notif.id}
+                          isLive={!isResolved}
+                        />
+                      </div>
                     )}
                   </div>
-
-                  {/* Expandable Evidence Locker Section */}
-                  {expandedEvidenceId === String(notif.emergencyId || notif.id) && (
-                    <div className="pt-3 mt-3 border-t border-slate-200">
-                      <EvidenceLockerViewer
-                        emergencyId={notif.emergencyId || notif.id}
-                        isLive={!isResolved}
-                      />
-                    </div>
-                  )}
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

@@ -370,80 +370,85 @@ const LiveDangerFeedContent = () => {
   const isAdminOrOperator = ['admin', 'operator'].includes(user?.role);
 
   return (
-    <div className="space-y-4 sm:space-y-6 min-h-full pb-28 lg:pb-6 page-bottom-clearance">
-      {/* Clean Text Page Header */}
-      {/* Operations Header */}
-      <div className="mobile-page-header flex min-w-0 flex-col gap-4 pb-4 border-b border-slate-200/80 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <div className="page-header-kicker inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-rose-50 text-rose-700 rounded-md text-[11px] font-bold mb-1.5 border border-rose-200 shadow-2xs">
-            <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-ping" />
-            <span>Real-Time Danger Feed</span>
+    <div className="space-y-3.5 sm:space-y-4 animate-page-enter">
+      {/* Slim Mobile-First Header */}
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center shrink-0 shadow-2xs">
+            <ShieldAlert className="w-4 h-4" />
           </div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight font-display">
-            Hazard Incident Feed & Live Map
-          </h1>
-          <p className="text-xs text-slate-500 mt-1 font-medium leading-relaxed max-w-2xl">
-            Hyperlocal crowdsourced hazards, street reports, and verified safety telemetry.
-          </p>
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="text-lg sm:text-2xl font-black text-slate-900 tracking-tight font-display truncate">
+              Threats
+            </h1>
+            <span className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-black text-slate-700 whitespace-nowrap">
+              {incidents.length}
+            </span>
+          </div>
         </div>
 
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
+        <div className="flex items-center gap-2 shrink-0">
           {isAdminOrOperator && (
             <button
+              type="button"
               onClick={() => setShowAdminPdfModal(true)}
-              className="min-w-0 flex-1 justify-center border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold flex items-center gap-1.5 shadow-2xs text-xs py-2.5 px-3 rounded-xl transition-all active:scale-[0.98] cursor-pointer sm:flex-none sm:px-3.5"
+              title="Export Law Enforcement PDF"
+              aria-label="Export Law Enforcement PDF"
+              className="h-9 w-9 sm:w-auto sm:px-3 border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 font-bold flex items-center justify-center gap-1.5 shadow-2xs text-xs rounded-full transition-all active:scale-95 cursor-pointer whitespace-nowrap"
             >
               <FileText className="w-4 h-4 text-slate-600" />
-              <span>Law Enforcement PDF</span>
+              <span className="hidden sm:inline">PDF</span>
             </button>
           )}
 
           <button
+            type="button"
             onClick={() => {
               setSelectedCoords(null);
               setShowReportModal(true);
             }}
-            className="min-w-0 flex-1 justify-center bg-rose-600 hover:bg-rose-700 text-white font-bold flex items-center gap-1.5 shadow-xs hover:shadow-rose-600/30 text-xs py-2.5 px-3 rounded-xl transition-all active:scale-[0.98] cursor-pointer sm:flex-none sm:px-4"
+            title="Report a Hazard"
+            className="btn-glossy h-9 px-3.5 bg-rose-600 hover:bg-rose-700 text-white font-bold flex items-center gap-1.5 shadow-sm text-xs rounded-full transition-all active:scale-95 cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            <span>Report Hazard</span>
+            <span>Report</span>
           </button>
         </div>
       </div>
 
-      {/* Mobile Segmented View Switcher (Feed List vs Interactive Map) */}
-      <div className="flex items-center p-1 bg-white border border-slate-200/90 rounded-xl shadow-2xs lg:hidden">
+      {/* Mobile Segmented View Switcher (Feed vs Map) */}
+      <div className="flex items-center p-1 bg-white/90 border border-slate-200/90 rounded-full shadow-2xs lg:hidden">
         <button
           type="button"
           onClick={() => setMobileTab('feed')}
-          className={`flex-1 py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 ${
+          className={`flex-1 py-2 px-3 rounded-full text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 ${
             mobileTab === 'feed'
               ? 'bg-slate-900 text-white shadow-xs'
               : 'text-slate-500 hover:text-slate-900'
           }`}
         >
           <Radio className="w-3.5 h-3.5" />
-          <span>Feed List ({incidents.length})</span>
+          <span>Feed ({incidents.length})</span>
         </button>
 
         <button
           type="button"
           onClick={() => setMobileTab('map')}
-          className={`flex-1 py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 ${
+          className={`flex-1 py-2 px-3 rounded-full text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 ${
             mobileTab === 'map'
               ? 'bg-slate-900 text-white shadow-xs'
               : 'text-slate-500 hover:text-slate-900'
           }`}
         >
           <MapPin className="w-3.5 h-3.5" />
-          <span>Safety Map ({incidents.length} Pins)</span>
+          <span>Map ({incidents.length})</span>
         </button>
       </div>
 
       {/* Main Grid: Feed List (Left 7 Cols) + Interactive Heatmap (Right 5 Cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-[450px] lg:h-[calc(100vh-140px)]">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-[420px] lg:h-[calc(100vh-140px)]">
         {/* Left Column: Filter & Incident Feed List */}
-        <div className={`lg:col-span-7 space-y-4 overflow-y-auto pr-0 lg:pr-2 custom-scrollbar ${
+        <div className={`lg:col-span-7 space-y-3.5 overflow-y-auto pr-0 lg:pr-2 custom-scrollbar ${
           mobileTab === 'feed' ? 'block' : 'hidden lg:block'
         }`}>
           <IncidentFilterBar
@@ -453,7 +458,7 @@ const LiveDangerFeedContent = () => {
             onFilterChange={setActiveFilter}
           />
 
-          <div className="space-y-4 pb-32 lg:pb-6">
+          <div className="space-y-3 pb-4 lg:pb-6">
             {isLocationLoading ? (
               <Card className="text-center py-16 space-y-3 border-[#E0D5DC] shadow-xs">
                 <LoadingSpinner label="Fetching real-time GPS & calculating hazard distances..." />
@@ -518,8 +523,8 @@ const LiveDangerFeedContent = () => {
                   style={{ height: '100%', width: '100%' }}
                 >
                   <TileLayer
-                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-                    url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
+                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+                    url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
                   />
                   <MapClickHandler onMapClick={handleMapPinDrop} />
                   <RecenterMap lat={defaultLat} lng={defaultLng} />
@@ -709,27 +714,39 @@ const LiveDangerFeedContent = () => {
           <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-md p-2 sm:p-6 flex items-center justify-center animate-in fade-in duration-300">
             <div className="w-full h-full max-w-7xl max-h-[96vh] bg-white rounded-3xl shadow-2xl flex flex-col overflow-hidden border border-[#E0D5DC] animate-in zoom-in-95 duration-300 relative">
               {/* Header Bar */}
-              <div className="px-4 py-3 bg-white border-b border-[#EFEAEF] flex items-center justify-between gap-3 shadow-xs">
+              <div className="px-3.5 sm:px-4 py-2.5 bg-white border-b border-[#EFEAEF] flex items-center justify-between gap-2 shadow-xs">
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-3 h-3 rounded-full bg-emerald-500 animate-pulse flex-shrink-0"></span>
-                  <h3 className="text-sm sm:text-base font-extrabold text-[#2D2329] tracking-tight truncate">
-                    Live Safety Map (Expanded View)
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
+                  <h3 className="text-xs sm:text-base font-extrabold text-[#2D2329] tracking-tight truncate">
+                    Safety Map
                   </h3>
-                  <span className="px-2.5 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[10px] sm:text-[11px] font-extrabold text-rose-700 whitespace-nowrap hidden sm:inline-block">
-                    {incidents.length} Active Pins
+                  <span className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[10px] font-extrabold text-rose-700 whitespace-nowrap">
+                    {incidents.length} Pins
                   </span>
                 </div>
 
-                {/* Quick Legend Pills in Header */}
-                <div className="flex items-center gap-2 text-[10px] font-extrabold">
-                  <span className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-1">
-                    <ShieldAlert className="w-3 h-3 text-rose-600" /> High Alert
+                {/* Compact Single-Line Legend Pills with Hover Tooltips */}
+                <div className="flex items-center gap-1.5 text-[10px] font-extrabold shrink-0">
+                  <span
+                    title="High Alert"
+                    className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <ShieldAlert className="w-3 h-3 text-rose-600 shrink-0" />
+                    <span>High</span>
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-700 flex items-center gap-1">
-                    <AlertTriangle className="w-3 h-3 text-amber-600" /> Med Severity
+                  <span
+                    title="Medium Severity"
+                    className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-700 flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
+                    <span>Med</span>
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-purple-50 border border-purple-200 text-purple-700 flex items-center gap-1">
-                    <Lightbulb className="w-3 h-3 text-purple-600" /> Low Severity
+                  <span
+                    title="Low Severity"
+                    className="px-2 py-0.5 rounded-full bg-purple-50 border border-purple-200 text-purple-700 flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Lightbulb className="w-3 h-3 text-purple-600 shrink-0" />
+                    <span>Low</span>
                   </span>
                 </div>
               </div>
@@ -744,8 +761,8 @@ const LiveDangerFeedContent = () => {
                   style={{ height: '100%', width: '100%' }}
                 >
                   <TileLayer
-                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-                    url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
+                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+                    url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
                   />
                   <MapClickHandler onMapClick={handleMapPinDrop} />
                   <RecenterMap lat={defaultLat} lng={defaultLng} />
@@ -863,11 +880,14 @@ const LiveDangerFeedContent = () => {
               </div>
 
               {/* Map Legend Footer inside Modal */}
-              <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[10px] font-extrabold text-slate-800">
-                <span className="text-slate-500 uppercase tracking-wider text-[9px] font-black flex items-center gap-1 font-display">
-                  <Info className="w-3 h-3 text-rose-600" /> Interactive Danger Map • Tap anywhere on map to drop hazard report pin
+              <div className="px-3.5 sm:px-4 py-2 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 text-[10px] font-extrabold text-slate-800">
+                <span className="text-slate-600 text-[10px] font-bold flex items-center gap-1.5 truncate">
+                  <Info className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                  <span className="truncate">Tap map to drop report pin</span>
                 </span>
-                <span className="text-[10px] text-slate-400 font-bold">Press ESC to exit fullscreen</span>
+                <span className="hidden sm:inline text-[10px] text-slate-400 font-bold whitespace-nowrap">
+                  Press ESC to exit
+                </span>
               </div>
             </div>
           </div>,

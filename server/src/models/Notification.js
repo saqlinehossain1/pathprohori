@@ -24,6 +24,13 @@ const notificationSchema = new mongoose.Schema({
     message: { type: String, default: '' },
     isRead: { type: Boolean, default: false },
     resolvedAt: { type: Date },
+    expiresAt: {
+        type: Date,
+        default: () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    },
 }, { timestamps: true });
+
+notificationSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+notificationSchema.index({ recipientId: 1, createdAt: -1 });
 
 export default mongoose.model('Notification', notificationSchema);

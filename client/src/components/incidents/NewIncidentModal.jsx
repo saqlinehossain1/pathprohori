@@ -22,34 +22,73 @@ const createPickerSpotIcon = () => {
 const FINDING_LOCATION_TEXT = 'Finding location...';
 const FALLBACK_LOCATION_TEXT = 'Selected location';
 
-// Reverse geocode lat/lng into a short human-readable place name (e.g. "Farmgate, Dhaka")
-// via Nominatim - the same provider already used for GPS lookups in JourneyForm.jsx,
-// with English labels + structured address fields for a clean "Area, City" result.
+// Reverse geocode lat/lng into an exact, detailed place name (POI, street, area, city)
 const reverseGeocode = async (lat, lng) => {
+  const dedupeParts = (parts) => {
+    const tokens = parts
+      .filter(Boolean)
+      .flatMap((part) => String(part).split(','))
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const unique = [];
+    const seen = new Set();
+    for (const token of tokens) {
+      const key = token.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        unique.push(token);
+      }
+    }
+    return unique.join(', ');
+  };
+
   try {
     const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&accept-language=en&zoom=16&addressdetails=1`
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=en&zoom=18&addressdetails=1`
     );
     const data = await res.json();
     const addr = data?.address;
-    const street = [addr?.house_number, addr?.road].filter(Boolean).join(' ');
+    const poi = data?.name || '';
+    const street = [addr?.house_number, addr?.road || addr?.pedestrian].filter(Boolean).join(' ');
 
     if (addr) {
-      const area =
-        addr.suburb || addr.quarter || addr.neighbourhood || addr.village ||
-        addr.town || addr.city_district || addr.road;
-      const city = addr.city || addr.town || addr.county || addr.state;
-
-      const locationParts = [street, area !== street ? area : null, city !== area ? city : null].filter(Boolean);
-      if (locationParts.length) return locationParts.join(', ');
+      const quarter = addr.quarter || addr.neighbourhood || '';
+      const area = addr.suburb || addr.residential || addr.village || addr.town || addr.city_district || '';
+      const city = addr.city || addr.town || addr.county || addr.state || 'Dhaka';
+      const formatted = dedupeParts([poi, street, quarter, area, city]);
+      if (formatted) return formatted;
     }
 
     if (data?.display_name) {
-      return data.display_name.split(',').slice(0, 2).join(',').trim();
+      return data.display_name.split(',').slice(0, 3).join(', ').trim();
     }
   } catch (err) {
     console.error('Reverse geocode failed:', err);
   }
+
+  // Fallback: Photon Komoot
+  try {
+    const photonRes = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}`);
+    if (photonRes.ok) {
+      const pData = await photonRes.json();
+      const prop = pData?.features?.[0]?.properties;
+      if (prop) {
+        const street = prop.street
+          ? prop.housenumber
+            ? `House ${prop.housenumber}, ${prop.street}`
+            : prop.street
+          : '';
+        const formatted = dedupeParts([
+          prop.name,
+          street,
+          prop.locality || prop.district,
+          prop.city || 'Dhaka',
+        ]);
+        if (formatted) return formatted;
+      }
+    }
+  } catch (_) {}
+
   return null;
 };
 
@@ -407,7 +446,7 @@ export const NewIncidentModal = ({ isOpen, onClose, onSubmit, selectedCoords, us
         </form>
       </Modal>
 
-      {/* Uber/Pathao Style Location Map Picker Modal */}
+      {/* Incident location picker */}
       <LocationMapPickerModal
         isOpen={showMapPicker}
         onClose={() => setShowMapPicker(false)}

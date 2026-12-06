@@ -38,47 +38,71 @@ const translateLocation = (str) => {
 };
 
 const reverseGeocode = async (lat, lng) => {
+  const dedupeParts = (parts) => {
+    const tokens = parts
+      .filter(Boolean)
+      .flatMap((part) => String(part).split(','))
+      .map((t) => translateLocation(t.trim()) || t.trim())
+      .filter(Boolean);
+
+    const unique = [];
+    const seen = new Set();
+    for (const token of tokens) {
+      const key = token.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        unique.push(token);
+      }
+    }
+    return unique.join(', ');
+  };
+
+  // 1. Primary: Nominatim zoom=18 (exact building / POI / street level)
   try {
     const response = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&accept-language=en`,
-      {
-        headers: {
-          'Accept-Language': 'en',
-        },
-      }
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1&accept-language=en`,
+      { headers: { 'Accept-Language': 'en' } }
     );
     if (response.ok) {
       const data = await response.json();
       const addr = data.address || {};
-      const road = translateLocation(addr.road || addr.pedestrian || data.name || '');
-      const quarter = translateLocation(addr.quarter || addr.suburb || addr.neighbourhood || '');
-      const area = translateLocation(addr.suburb || addr.residential || addr.district || '');
-      const city = translateLocation(addr.city || addr.town || addr.county || '') || 'Dhaka';
+      const poi = data.name || '';
+      const street = [addr.house_number, addr.road || addr.pedestrian].filter(Boolean).join(' ');
+      const quarter = addr.quarter || addr.neighbourhood || '';
+      const area = addr.suburb || addr.residential || addr.city_district || '';
+      const city = addr.city || addr.town || addr.county || 'Dhaka';
 
-      const rawParts = [road, quarter, area, city].filter(Boolean);
-      const allTokens = rawParts
-        .flatMap((part) => part.split(','))
-        .map((t) => t.trim())
-        .filter(Boolean);
-
-      const uniqueTokens = [];
-      const seen = new Set();
-      for (const token of allTokens) {
-        const normalized = token.toLowerCase();
-        if (!seen.has(normalized)) {
-          seen.add(normalized);
-          uniqueTokens.push(token);
-        }
-      }
-
-      const formatted = uniqueTokens.join(', ');
+      const formatted = dedupeParts([poi, street, quarter, area, city]);
       if (formatted && formatted.length > 3) return formatted;
     }
   } catch (err) {
-    console.warn('[MapPicker Reverse Geocode Warning]', err.message);
+    console.warn('[MapPicker Nominatim Warning]', err.message);
   }
 
-  // Backup: BigDataCloud
+  // 2. Fallback: Photon Komoot (exact POI / street / locality)
+  try {
+    const photonRes = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}`);
+    if (photonRes.ok) {
+      const pData = await photonRes.json();
+      const prop = pData?.features?.[0]?.properties;
+      if (prop) {
+        const street = prop.street
+          ? prop.housenumber
+            ? `House ${prop.housenumber}, ${prop.street}`
+            : prop.street
+          : '';
+        const formatted = dedupeParts([
+          prop.name,
+          street,
+          prop.locality || prop.district,
+          prop.city || 'Dhaka',
+        ]);
+        if (formatted && formatted.length > 3) return formatted;
+      }
+    }
+  } catch (_) {}
+
+  // 3. Backup: BigDataCloud
   try {
     const bdcRes = await fetch(
       `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=en`
@@ -100,7 +124,7 @@ const reverseGeocode = async (lat, lng) => {
   return `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E`;
 };
 
-// Map Controller for Uber/Pathao style center tracking and clicking
+// Map controller for center tracking and location selection.
 const UberMapController = ({ center, onCenterChange, onDragStateChange }) => {
   const map = useMap();
 
@@ -322,7 +346,7 @@ export const LocationMapPickerModal = ({
           )}
         </div>
 
-        {/* Uber/Pathao Style Interactive Map Container */}
+        {/* Interactive location map */}
         <div className="h-80 w-full rounded-2xl overflow-hidden border border-slate-200 relative shadow-inner">
           <MapContainer
             center={[coords.lat, coords.lng]}
@@ -331,8 +355,8 @@ export const LocationMapPickerModal = ({
             style={{ height: '100%', width: '100%' }}
           >
             <TileLayer
-              attribution='&copy; OpenStreetMap contributors &copy; CARTO'
-              url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
+              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+              url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
             />
             <UberMapController
               center={coords}
@@ -341,7 +365,7 @@ export const LocationMapPickerModal = ({
             />
           </MapContainer>
 
-          {/* Uber/Pathao Fixed Center Location Pin with Hover Animation */}
+          {/* Fixed center location pin */}
           <div className="absolute inset-0 pointer-events-none z-[500] flex items-center justify-center">
             <div
               className={`relative flex flex-col items-center transition-transform duration-200 ${
@@ -408,7 +432,6 @@ export const LocationMapPickerModal = ({
 
           <div className="flex items-center justify-between pt-1 border-t border-slate-200/60 text-[10px] text-slate-500 font-mono">
             <span>Coordinates: <strong>{coords.lat.toFixed(5)}, {coords.lng.toFixed(5)}</strong></span>
-            <span className="text-[9px] text-slate-400 font-sans">Uber/Pathao Style Pin</span>
           </div>
         </div>
 
