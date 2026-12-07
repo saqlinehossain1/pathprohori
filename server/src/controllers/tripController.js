@@ -1154,7 +1154,9 @@ export const reportDeadBattery = async (req, res, next) => {
       coords: lastKnownCoords,
     });
 
-    const populatedUser = await User.findById(trip.user).select('name phone guardians');
+    const populatedUser = await User.findById(trip.user)
+      .select('name phone email guardians')
+      .populate('guardians.user', 'email name');
     const commuterName = populatedUser?.name || 'Your commuter';
     const vehicleInfo = `${trip.vehicleType || 'vehicle'} (${trip.numberPlate || 'no plate'})`;
     const destination = trip.destination || 'their destination';
@@ -1173,6 +1175,28 @@ export const reportDeadBattery = async (req, res, next) => {
             console.error('[Battery Emergency SMS failed]', e)
           );
         }
+      }
+
+      const guardianEmails = populatedUser.guardians
+        .map((g) => g.email || (g.user && g.user.email))
+        .filter((e) => typeof e === 'string' && e.trim().length > 3);
+
+      if (guardianEmails.length > 0) {
+        const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+        sendEmergencyEmail({
+          toEmail: [...new Set(guardianEmails)],
+          commuter: populatedUser,
+          location: {
+            latitude: lastKnownCoords?.lat,
+            longitude: lastKnownCoords?.lng,
+            address: coordsStr ? `Last known GPS${coordsStr}` : 'Last known location',
+          },
+          trip,
+          trackingUrl: trip.trackingToken ? `${clientUrl}/track/${trip.trackingToken}` : `${clientUrl}/notifications`,
+          alertType: 'BATTERY_CRITICAL',
+          emergencyMessage: alertMessage,
+          activationTime: new Date(),
+        }).catch((e) => console.error('[Battery Emergency Email failed]', e));
       }
     }
 

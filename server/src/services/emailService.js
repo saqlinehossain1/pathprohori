@@ -11,11 +11,15 @@ let transporter = null;
  */
 const getTransporter = () => {
   dotenv.config();
-  const host = process.env.SMTP_HOST || 'smtp.gmail.com';
-  const port = parseInt(process.env.SMTP_PORT || '587', 10);
-  const user = process.env.SMTP_USER || process.env.EMAIL_USER;
-  const pass = process.env.SMTP_PASS || process.env.EMAIL_PASS;
-  const from = process.env.SMTP_FROM || (user ? `"PATHPROHORI Emergency Dispatch" <${user}>` : 'admin@pathprohori.com');
+  const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
+  const port = parseInt((process.env.SMTP_PORT || '587').trim(), 10);
+  const user = (process.env.SMTP_USER || process.env.EMAIL_USER || '').trim();
+  // Strip spaces in case a 16-char Gmail App Password was pasted with spaces
+  const pass = (process.env.SMTP_PASS || process.env.EMAIL_PASS || '').replace(/\s+/g, '');
+  const from = (
+    process.env.SMTP_FROM ||
+    (user ? `"PATHPROHORI Emergency Dispatch" <${user}>` : 'admin@pathprohori.com')
+  ).trim();
 
   if (!transporter && user && pass) {
     try {
@@ -35,6 +39,19 @@ const getTransporter = () => {
   }
 
   return { transporter, host, port, user, from };
+};
+
+export const verifySmtpConnection = async () => {
+  const { transporter: activeTransporter, host, port, user } = getTransporter();
+  if (!activeTransporter) {
+    return { ok: false, error: 'SMTP credentials (SMTP_USER / SMTP_PASS) are not configured.' };
+  }
+  try {
+    await activeTransporter.verify();
+    return { ok: true, host, port, user };
+  } catch (err) {
+    return { ok: false, host, port, user, error: err.message, code: err.code };
+  }
 };
 
 /**
@@ -346,11 +363,12 @@ PATHPROHORI Hyperlocal Transit Safety Infrastructure
     console.log(`✉️ [SIMULATED EMERGENCY EMAIL] To: [${validEmails.join(', ')}] | Subject: "${subject}" | Loc: ${addressStr}`);
     return true;
   } catch (error) {
-    console.error('❌ [Nodemailer sendEmergencyEmail Error]:', error.message);
+    console.error('❌ [Nodemailer sendEmergencyEmail Error]:', error.code || '', error.message);
     return false;
   }
 };
 
 export default {
   sendEmergencyEmail,
+  verifySmtpConnection,
 };

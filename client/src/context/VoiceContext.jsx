@@ -102,14 +102,21 @@ export const VoiceProvider = ({ children }) => {
   // Refs for stable callbacks
   const recognitionRef = useRef(null);
   const isListeningRef = useRef(false);
+  const isStartingRef = useRef(false);
+  const intentionalStopRef = useRef(false);
+  const permissionDeniedRef = useRef(false);
+  const retryCountRef = useRef(0);
   const handsFreeActiveRef = useRef(handsFreeActive);
   const alarmTimerActiveRef = useRef(alarmTimerActive);
   const emergencyActiveRef = useRef(emergencyActive);
   const activeTripRef = useRef(activeTrip);
   const userRef = useRef(user);
+  const emergencyPhraseInputRef = useRef(emergencyPhraseInput);
   const phraseMatchedRef = useRef(false);
   const restartTimeoutRef = useRef(null);
+  const gracefulUiTimeoutRef = useRef(null);
   const countdownIntervalRef = useRef(null);
+  const rollingSpeechRef = useRef({ text: '', updatedAt: 0 });
 
   // Sync refs with state
   useEffect(() => {
@@ -143,8 +150,13 @@ export const VoiceProvider = ({ children }) => {
     userRef.current = user;
     if (user?.emergencyPhrase) {
       setEmergencyPhraseInput(user.emergencyPhrase);
+      emergencyPhraseInputRef.current = user.emergencyPhrase;
     }
   }, [user]);
+
+  useEffect(() => {
+    emergencyPhraseInputRef.current = emergencyPhraseInput;
+  }, [emergencyPhraseInput]);
 
   // Persist hands-free preference
   const setHandsFreeActive = useCallback((val) => {
@@ -181,13 +193,22 @@ export const VoiceProvider = ({ children }) => {
 
   // Stop Speech Recognition
   const stopListening = useCallback(() => {
+    intentionalStopRef.current = true;
+    isStartingRef.current = false;
+    isListeningRef.current = false;
     if (restartTimeoutRef.current) {
       clearTimeout(restartTimeoutRef.current);
       restartTimeoutRef.current = null;
     }
-    if (recognitionRef.current) {
+    if (gracefulUiTimeoutRef.current) {
+      clearTimeout(gracefulUiTimeoutRef.current);
+      gracefulUiTimeoutRef.current = null;
+    }
+    const current = recognitionRef.current;
+    recognitionRef.current = null;
+    if (current) {
       try {
-        recognitionRef.current.abort();
+        current.abort();
       } catch (e) {}
     }
     setIsListening(false);
@@ -284,9 +305,22 @@ export const VoiceProvider = ({ children }) => {
     setGraceCountdown(10);
 
     // Stop recognition while counting down to avoid self-interference
-    if (recognitionRef.current) {
+    intentionalStopRef.current = true;
+    isStartingRef.current = false;
+    isListeningRef.current = false;
+    if (restartTimeoutRef.current) {
+      clearTimeout(restartTimeoutRef.current);
+      restartTimeoutRef.current = null;
+    }
+    if (gracefulUiTimeoutRef.current) {
+      clearTimeout(gracefulUiTimeoutRef.current);
+      gracefulUiTimeoutRef.current = null;
+    }
+    const current = recognitionRef.current;
+    recognitionRef.current = null;
+    if (current) {
       try {
-        recognitionRef.current.abort();
+        current.abort();
       } catch (e) {}
     }
     setIsListening(false);
@@ -346,7 +380,7 @@ export const VoiceProvider = ({ children }) => {
     }
   }, [activeEmergencyId]);
 
-  // Start Speech Recognition
+  // Start Speech Recognition (stable, zero-jitter lifecycle)
   const startListening = useCallback(() => {
     const SpeechRecognition =
       window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -356,59 +390,104 @@ export const VoiceProvider = ({ children }) => {
       return false;
     }
 
-    if (alarmTimerActiveRef.current || emergencyActiveRef.current) {
+    if (
+      alarmTimerActiveRef.current ||
+      emergencyActiveRef.current ||
+      permissionDeniedRef.current
+    ) {
       return false;
     }
 
+    // Do not tear down or restart if already listening or mid-startup
+    if (isListeningRef.current || isStartingRef.current) {
+      return true;
+    }
+
+    if (restartTimeoutRef.current) {
+      clearTimeout(restartTimeoutRef.current);
+      restartTimeoutRef.current = null;
+    }
+
     try {
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.abort();
-        } catch (e) {}
-      }
+      intentionalStopRef.current = false;
+      isStartingRef.current = true;
 
       const recognition = new SpeechRecognition();
       recognitionRef.current = recognition;
       recognition.continuous = true;
       recognition.interimResults = true;
+      recognition.maxAlternatives = 3;
       recognition.lang = 'en-US';
 
       recognition.onstart = () => {
+        if (recognitionRef.current !== recognition) return;
+        isStartingRef.current = false;
         isListeningRef.current = true;
+        retryCountRef.current = 0;
+        if (gracefulUiTimeoutRef.current) {
+          clearTimeout(gracefulUiTimeoutRef.current);
+          gracefulUiTimeoutRef.current = null;
+        }
         setIsListening(true);
         setPermissionDenied(false);
-        setTranscript('Listening for secret phrase...');
+        setTranscript((prev) => prev || 'Listening for secret phrase...');
       };
 
       recognition.onresult = (event) => {
+        if (recognitionRef.current !== recognition) return;
         const startIdx = Math.max(0, event.results.length - 5);
-        let accumulatedTranscript = '';
+        const alternativeStreams = ['', '', ''];
         for (let i = startIdx; i < event.results.length; i++) {
-          accumulatedTranscript += ' ' + event.results[i][0].transcript;
+          const result = event.results[i];
+          for (let alt = 0; alt < 3; alt++) {
+            const altTranscript = result[alt]?.transcript || result[0]?.transcript || '';
+            alternativeStreams[alt] += ' ' + altTranscript;
+          }
         }
-        const text = accumulatedTranscript.toLowerCase().trim();
-        setTranscript(text);
+
+        const primaryText = alternativeStreams[0].toLowerCase().trim();
+        setTranscript(primaryText);
+
+        // Preserve rolling ~5s speech buffer across seamless recognition restarts
+        const now = Date.now();
+        const prevBuffer =
+          now - rollingSpeechRef.current.updatedAt < 5000
+            ? rollingSpeechRef.current.text
+            : '';
+        rollingSpeechRef.current = { text: primaryText, updatedAt: now };
 
         // Normalize spoken text and target secret emergency phrase
         const targetPhrase =
-          userRef.current?.emergencyPhrase || emergencyPhraseInput || 'Lavender Moonlight';
-        const cleanTarget = targetPhrase.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-        const cleanText = text.replace(/[^a-z0-9]+/g, ' ').trim();
+          userRef.current?.emergencyPhrase ||
+          emergencyPhraseInputRef.current ||
+          'Lavender Moonlight';
+        const cleanTarget = targetPhrase
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, ' ')
+          .trim();
 
         const targetWords = cleanTarget.split(' ').filter(Boolean);
-        const textWords = cleanText.split(' ').filter(Boolean);
         const allSameWord =
           targetWords.length >= 2 && targetWords.every((w) => w === targetWords[0]);
 
-        const repeatedMatch =
-          allSameWord &&
-          textWords.filter((w) => w === targetWords[0]).length >=
-            Math.max(2, targetWords.length - 1);
+        const candidateTexts = [
+          primaryText,
+          `${prevBuffer} ${primaryText}`.trim(),
+          alternativeStreams[1].toLowerCase().trim(),
+          alternativeStreams[2].toLowerCase().trim(),
+        ].filter(Boolean);
 
-        // Check matching (exact substring or repeated-word tolerance)
         const isMatch =
           cleanTarget.length > 2 &&
-          (cleanText.includes(cleanTarget) || repeatedMatch);
+          candidateTexts.some((candidate) => {
+            const cleanText = candidate.replace(/[^a-z0-9]+/g, ' ').trim();
+            const textWords = cleanText.split(' ').filter(Boolean);
+            const repeatedMatch =
+              allSameWord &&
+              textWords.filter((w) => w === targetWords[0]).length >=
+                Math.max(2, targetWords.length - 1);
+            return cleanText.includes(cleanTarget) || repeatedMatch;
+          });
 
         if (
           isMatch &&
@@ -422,54 +501,81 @@ export const VoiceProvider = ({ children }) => {
       };
 
       recognition.onerror = (event) => {
-        console.warn('Speech recognition status:', event.error);
-        if (event.error === 'not-allowed') {
+        if (recognitionRef.current !== recognition) return;
+        isStartingRef.current = false;
+
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          console.warn('Speech recognition permission denied:', event.error);
+          intentionalStopRef.current = true;
+          permissionDeniedRef.current = true;
           isListeningRef.current = false;
           setPermissionDenied(true);
           setIsListening(false);
         } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
-          isListeningRef.current = false;
-          setIsListening(false);
+          console.warn('Speech recognition error:', event.error);
+          retryCountRef.current = Math.min(retryCountRef.current + 1, 5);
         }
       };
 
       recognition.onend = () => {
+        if (recognitionRef.current !== recognition) return;
+        isStartingRef.current = false;
         isListeningRef.current = false;
-        setIsListening(false);
-        // Automatically restart speech recognition continuously if hands-free is enabled
-        // and an alarm timer or active emergency is not currently running
-        if (
+
+        const shouldKeepListening =
+          !intentionalStopRef.current &&
           handsFreeActiveRef.current &&
           !alarmTimerActiveRef.current &&
           !emergencyActiveRef.current &&
-          !phraseMatchedRef.current
-        ) {
-          if (restartTimeoutRef.current) clearTimeout(restartTimeoutRef.current);
-          restartTimeoutRef.current = setTimeout(() => {
-            if (
-              handsFreeActiveRef.current &&
-              !alarmTimerActiveRef.current &&
-              !emergencyActiveRef.current
-            ) {
-              try {
-                recognition.start();
-              } catch (e) {
-                // Ignore start collision
-              }
-            }
-          }, 200);
+          !phraseMatchedRef.current &&
+          !permissionDeniedRef.current &&
+          !document.hidden;
+
+        if (!shouldKeepListening) {
+          setIsListening(false);
+          return;
         }
+
+        // Keep UI indicator steady during routine seamless restarts
+        if (gracefulUiTimeoutRef.current) clearTimeout(gracefulUiTimeoutRef.current);
+        gracefulUiTimeoutRef.current = setTimeout(() => {
+          if (!isListeningRef.current && !isStartingRef.current) {
+            setIsListening(false);
+          }
+        }, 2000);
+
+        const backoffMs =
+          retryCountRef.current > 0
+            ? Math.min(8000, 1000 * Math.pow(2, retryCountRef.current - 1))
+            : 350;
+
+        if (restartTimeoutRef.current) clearTimeout(restartTimeoutRef.current);
+        restartTimeoutRef.current = setTimeout(() => {
+          recognitionRef.current = null;
+          if (
+            !intentionalStopRef.current &&
+            handsFreeActiveRef.current &&
+            !alarmTimerActiveRef.current &&
+            !emergencyActiveRef.current &&
+            !phraseMatchedRef.current &&
+            !permissionDeniedRef.current &&
+            !document.hidden
+          ) {
+            startListening();
+          }
+        }, backoffMs);
       };
 
       recognition.start();
       return true;
     } catch (err) {
+      isStartingRef.current = false;
       console.error('Failed to start speech recognition:', err);
       return false;
     }
-  }, [emergencyPhraseInput, triggerAlarmTimer]);
+  }, [triggerAlarmTimer]);
 
-  // Auto-activate voice listening on mount / entry to website
+  // Auto-activate voice listening on mount / entry to website & handle tab visibility
   useEffect(() => {
     const SpeechRecognition =
       window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -485,7 +591,34 @@ export const VoiceProvider = ({ children }) => {
         if (
           handsFreeActiveRef.current &&
           !isListeningRef.current &&
-          !alarmTimerActiveRef.current
+          !isStartingRef.current &&
+          !alarmTimerActiveRef.current &&
+          !permissionDeniedRef.current
+        ) {
+          startListening();
+        }
+      };
+
+      const handleVisibilityChange = () => {
+        if (document.hidden) {
+          if (recognitionRef.current) {
+            intentionalStopRef.current = true;
+            isStartingRef.current = false;
+            isListeningRef.current = false;
+            const current = recognitionRef.current;
+            recognitionRef.current = null;
+            try {
+              current.abort();
+            } catch (e) {}
+            setIsListening(false);
+          }
+        } else if (
+          handsFreeActiveRef.current &&
+          !isListeningRef.current &&
+          !isStartingRef.current &&
+          !alarmTimerActiveRef.current &&
+          !emergencyActiveRef.current &&
+          !permissionDeniedRef.current
         ) {
           startListening();
         }
@@ -494,11 +627,13 @@ export const VoiceProvider = ({ children }) => {
       window.addEventListener('click', handleFirstInteraction, { once: true });
       window.addEventListener('touchstart', handleFirstInteraction, { once: true });
       window.addEventListener('keydown', handleFirstInteraction, { once: true });
+      document.addEventListener('visibilitychange', handleVisibilityChange);
 
       return () => {
         window.removeEventListener('click', handleFirstInteraction);
         window.removeEventListener('touchstart', handleFirstInteraction);
         window.removeEventListener('keydown', handleFirstInteraction);
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
       };
     }
   }, [handsFreeActive, startListening]);
@@ -506,8 +641,10 @@ export const VoiceProvider = ({ children }) => {
   // Clean up on unmount
   useEffect(() => {
     return () => {
+      intentionalStopRef.current = true;
       if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
       if (restartTimeoutRef.current) clearTimeout(restartTimeoutRef.current);
+      if (gracefulUiTimeoutRef.current) clearTimeout(gracefulUiTimeoutRef.current);
       if (recognitionRef.current) {
         try {
           recognitionRef.current.abort();
