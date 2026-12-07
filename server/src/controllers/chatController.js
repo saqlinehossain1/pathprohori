@@ -1,18 +1,9 @@
-import { GoogleGenAI } from '@google/genai';
 import { Incident } from '../models/Incident.js';
 import { Trip } from '../models/Trip.js';
 
-const getAiClient = () => {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return null;
-  }
-  return new GoogleGenAI({ apiKey });
-};
-
 /**
  * Text-only AI safety companion for PathProhori commuters and guardians.
- * Injects live nearby Incident hazards and active Trip context before calling Gemini.
+ * Injects live nearby Incident hazards and active Trip context before calling Groq.
  */
 export const chatWithAssistant = async (req, res) => {
   try {
@@ -24,10 +15,10 @@ export const chatWithAssistant = async (req, res) => {
       return res.status(400).json({ message: 'Message is too long (max 1500 characters).' });
     }
 
-    const ai = getAiClient();
-    if (!ai) {
+    const apiKey = process.env.GROQ_API_KEY;
+    if (!apiKey) {
       return res.status(503).json({
-        message: 'Your Prohori is not connected yet. Please ask the app administrator to configure the Gemini API key.',
+        message: 'Your Prohori is not connected yet. Please ask the app administrator to configure the Groq API key.',
       });
     }
 
@@ -120,7 +111,7 @@ Guidelines:
 
     // 2. Build sanitized multi-turn text conversation (last 8 turns)
     const rawHistory = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
-    const formattedHistory = rawHistory
+    const conversation = rawHistory
       .filter(
         (m) =>
           m &&
@@ -128,24 +119,39 @@ Guidelines:
           typeof m.text === 'string' &&
           m.text.trim().length > 0
       )
-      .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text.trim()}`)
-      .join('\n');
+      .map((m) => ({
+        role: m.role === 'user' ? 'user' : 'assistant',
+        content: m.text.trim(),
+      }));
 
-    const promptInput = formattedHistory
-      ? `${formattedHistory}\nUser: ${rawMessage}`
-      : rawMessage;
-
-    const interaction = await ai.interactions.create({
-      model: process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
-      system_instruction: systemInstruction,
-      input: promptInput,
-      generation_config: { max_output_tokens: 160 },
-      store: false,
+    const groqResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+        messages: [
+          { role: 'system', content: systemInstruction },
+          ...conversation,
+          { role: 'user', content: rawMessage },
+        ],
+        max_tokens: 160,
+      }),
     });
 
-    const reply =
-      interaction?.output_text?.trim() ||
-      'I am here to help. Stay in a well-lit, populated area and let me know your route or concern.';
+    const completion = await groqResponse.json();
+    if (!groqResponse.ok) {
+      const error = new Error(completion?.error?.message || 'Groq chat request failed.');
+      error.status = groqResponse.status;
+      throw error;
+    }
+
+    const reply = completion?.choices?.[0]?.message?.content?.trim();
+    if (!reply) {
+      throw new Error('Groq returned an empty chat response.');
+    }
 
     // Suggest contextual 1-tap quick action buttons for the mobile UI
     const lower = rawMessage.toLowerCase();
@@ -166,7 +172,7 @@ Guidelines:
     const status = Number(error?.status || error?.response?.status);
     console.error('[AI Safety Chat Error]', {
       status: status || undefined,
-      message: error?.message || 'Unknown Gemini API error',
+      message: error?.message || 'Unknown Groq API error',
     });
 
     if (status === 429) {
@@ -177,7 +183,7 @@ Guidelines:
 
     if (status === 400 || status === 401 || status === 403 || status === 404) {
       return res.status(503).json({
-        message: 'Your Prohori could not connect to Gemini. The API key, model access, or billing setup may need attention.',
+        message: 'Your Prohori could not connect to Groq. The API key, model access, or billing setup may need attention.',
       });
     }
 

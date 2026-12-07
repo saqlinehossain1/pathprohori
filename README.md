@@ -154,7 +154,13 @@ You can test the application using the pre-seeded team and test user accounts:
    CLOUD_NAME=your_cloudinary_cloud_name
    CLOUDINARY_API_KEY=your_cloudinary_api_key
    CLOUDINARY_API_SECRET=your_cloudinary_api_secret
+   GROQ_API_KEY=your_groq_api_key
+   GROQ_MODEL=llama-3.3-70b-versatile
    ```
+
+   For Render, add `GROQ_API_KEY` as a secret environment variable and optionally set
+   `GROQ_MODEL` to choose a supported Groq model. Remove the old `GEMINI_API_KEY` and
+   `GEMINI_MODEL` variables, then redeploy the backend.
 
 4. **Launch Application (Server + Client Concurrently)**:
    From the project root directory:
