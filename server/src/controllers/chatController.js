@@ -137,7 +137,9 @@ Guidelines:
           ...conversation,
           { role: 'user', content: rawMessage },
         ],
-        max_tokens: 160,
+        reasoning_effort: 'low',
+        reasoning_format: 'hidden',
+        max_completion_tokens: 1024,
       }),
     });
 
