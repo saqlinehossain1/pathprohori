@@ -1,57 +1,24 @@
-import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
 
 dotenv.config();
 
-let transporter = null;
-
-/**
- * Creates or retrieves the cached Nodemailer SMTP transporter.
- * Configured dynamically from environment variables (SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM).
- */
-const getTransporter = () => {
+const getEmailProviderConfig = () => {
   dotenv.config();
-  const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
-  const port = parseInt((process.env.SMTP_PORT || '587').trim(), 10);
-  const user = (process.env.SMTP_USER || process.env.EMAIL_USER || '').trim();
-  // Strip spaces in case a 16-char Gmail App Password was pasted with spaces
-  const pass = (process.env.SMTP_PASS || process.env.EMAIL_PASS || '').replace(/\s+/g, '');
-  const from = (
-    process.env.SMTP_FROM ||
-    (user ? `"PATHPROHORI Emergency Dispatch" <${user}>` : 'admin@pathprohori.com')
-  ).trim();
-
-  if (!transporter && user && pass) {
-    try {
-      transporter = nodemailer.createTransport({
-        host,
-        port,
-        secure: port === 465, // true for 465, false for 587/STARTTLS
-        auth: {
-          user,
-          pass,
-        },
-      });
-      console.log(`✅ [Nodemailer] SMTP Transporter ready (${host}:${port} as ${user})`);
-    } catch (err) {
-      console.warn('⚠️ [Nodemailer Initialization Warning]:', err.message);
-    }
-  }
-
-  return { transporter, host, port, user, from };
+  return {
+    apiKey: (process.env.RESEND_API_KEY || '').trim(),
+    from: (process.env.RESEND_FROM || '').trim(),
+  };
 };
 
-export const verifySmtpConnection = async () => {
-  const { transporter: activeTransporter, host, port, user } = getTransporter();
-  if (!activeTransporter) {
-    return { ok: false, error: 'SMTP credentials (SMTP_USER / SMTP_PASS) are not configured.' };
+export const verifyEmailProviderConfiguration = () => {
+  const { apiKey, from } = getEmailProviderConfig();
+  if (!apiKey || !from) {
+    return {
+      ok: false,
+      error: 'Resend configuration (RESEND_API_KEY / RESEND_FROM) is missing.',
+    };
   }
-  try {
-    await activeTransporter.verify();
-    return { ok: true, host, port, user };
-  } catch (err) {
-    return { ok: false, host, port, user, error: err.message, code: err.code };
-  }
+  return { ok: true, provider: 'Resend' };
 };
 
 /**
@@ -342,33 +309,53 @@ Live Tracking Stream: ${liveTrackingUrl}
 PATHPROHORI Hyperlocal Transit Safety Infrastructure
     `.trim();
 
-    // 7. Dispatch Email via Transporter
-    const { transporter: activeTransporter, from: fromAddress } = getTransporter();
+    // 7. Dispatch through Resend's HTTPS API, which works on Render's free tier.
+    const { apiKey, from } = getEmailProviderConfig();
+    if (!apiKey || !from) {
+      console.error('❌ [Emergency Email] RESEND_API_KEY and RESEND_FROM must be configured.');
+      return false;
+    }
 
-    if (activeTransporter) {
-      const info = await activeTransporter.sendMail({
-        from: fromAddress,
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from,
         to: validEmails,
         subject,
         text: plainTextContent,
         html: htmlTemplate,
-      });
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
 
-      const acceptedStr = Array.isArray(info.accepted) ? info.accepted.join(', ') : validEmails.join(', ');
-      console.log(`✉️ [EMERGENCY EMAIL SENT] MessageId: ${info.messageId} -> To: [${acceptedStr}]`);
-      return true;
+    const responseBody = await response.text();
+    if (!response.ok) {
+      throw new Error(`Resend API request failed (${response.status}): ${responseBody}`);
     }
 
-    // Fallback console log if SMTP credentials not configured
-    console.log(`✉️ [SIMULATED EMERGENCY EMAIL] To: [${validEmails.join(', ')}] | Subject: "${subject}" | Loc: ${addressStr}`);
+    let result;
+    try {
+      result = JSON.parse(responseBody);
+    } catch {
+      throw new Error('Resend API returned an invalid success response.');
+    }
+    if (typeof result.id !== 'string' || !result.id) {
+      throw new Error('Resend API success response did not include a message ID.');
+    }
+
+    console.log(`✉️ [EMERGENCY EMAIL SENT] MessageId: ${result.id} -> To: [${validEmails.join(', ')}]`);
     return true;
   } catch (error) {
-    console.error('❌ [Nodemailer sendEmergencyEmail Error]:', error.code || '', error.message);
+    console.error('❌ [Resend sendEmergencyEmail Error]:', error.code || '', error.message);
     return false;
   }
 };
 
 export default {
   sendEmergencyEmail,
-  verifySmtpConnection,
+  verifyEmailProviderConfiguration,
 };
