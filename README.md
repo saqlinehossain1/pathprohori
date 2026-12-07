@@ -155,7 +155,7 @@ You can test the application using the pre-seeded team and test user accounts:
    CLOUDINARY_API_KEY=your_cloudinary_api_key
    CLOUDINARY_API_SECRET=your_cloudinary_api_secret
    GROQ_API_KEY=your_groq_api_key
-   GROQ_MODEL=llama-3.3-70b-versatile
+   GROQ_MODEL=openai/gpt-oss-20b
    ```
 
    For Render, add `GROQ_API_KEY` as a secret environment variable and optionally set
