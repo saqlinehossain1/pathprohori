@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useVoice } from '../hooks/useVoice';
 import VoiceTriggerCard from '../components/voice/VoiceTriggerCard';
 import DuressPinModal from '../components/voice/DuressPinModal';
@@ -11,8 +11,10 @@ export const VoiceSettings = () => {
   const {
     isListening,
     transcript,
-    keywordMatched,
-    setKeywordMatched,
+    practiceActive,
+    practiceMatched,
+    startPractice,
+    stopPractice,
     emergencyPhraseInput,
     setEmergencyPhraseInput,
     normalPinInput,
@@ -21,8 +23,6 @@ export const VoiceSettings = () => {
     setFakePinInput,
     savingPhrase,
     saveSettings,
-    startListening,
-    stopListening,
   } = useVoice();
 
   const [showPhrase, setShowPhrase] = useState(false);
@@ -60,10 +60,20 @@ export const VoiceSettings = () => {
     }
   };
 
+  // The test pauses real voice SOS, so never leave it running on another page.
+  useEffect(() => stopPractice, [stopPractice]);
+
+  const handleStartPractice = () => {
+    setErrorMessage('');
+    if (!startPractice()) {
+      setErrorMessage('The voice test could not start. Check that this browser supports voice input and may use the microphone.');
+    }
+  };
+
   const handleDuressDeactivate = () => {
-    stopListening();
-    setKeywordMatched(false);
-    alert('PIN test submitted. Use an active journey to verify alarm deactivation.');
+    stopPractice();
+    setShowDuressModal(false);
+    alert('This only practises typing a PIN. It was not checked.');
   };
 
   return (
@@ -110,12 +120,12 @@ export const VoiceSettings = () => {
         <div className="lg:col-span-2 space-y-4">
           {/* Voice Trigger Test Component */}
           <VoiceTriggerCard
-            isListening={isListening}
+            practiceActive={practiceActive}
+            practiceMatched={practiceMatched}
             transcript={transcript}
-            keywordMatched={keywordMatched}
             phrase={emergencyPhraseInput}
-            onStartListen={startListening}
-            onStopListen={stopListening}
+            onStartPractice={handleStartPractice}
+            onStopPractice={stopPractice}
             onResetMatch={() => setShowDuressModal(true)}
           />
 

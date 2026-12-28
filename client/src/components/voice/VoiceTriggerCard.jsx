@@ -4,12 +4,12 @@ import Button from '../common/Button';
 import { Mic, Volume2, ShieldCheck, AlertCircle, Square, CheckCircle2 } from 'lucide-react';
 
 export const VoiceTriggerCard = ({
-  isListening,
+  practiceActive,
+  practiceMatched,
   transcript,
-  keywordMatched,
   phrase,
-  onStartListen,
-  onStopListen,
+  onStartPractice,
+  onStopPractice,
   onResetMatch,
 }) => {
   return (
@@ -44,9 +44,9 @@ export const VoiceTriggerCard = ({
       {/* Voice Recognition Control & Transcript */}
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          {!isListening ? (
+          {!practiceActive ? (
             <Button
-              onClick={onStartListen}
+              onClick={onStartPractice}
               variant="primary"
               className="w-full sm:w-auto shadow-md shadow-rose-950/20"
             >
@@ -55,7 +55,7 @@ export const VoiceTriggerCard = ({
             </Button>
           ) : (
             <Button
-              onClick={onStopListen}
+              onClick={onStopPractice}
               variant="secondary"
               className="w-full sm:w-auto border-rose-200 text-rose-700 bg-rose-50 hover:bg-rose-100"
             >
@@ -64,15 +64,21 @@ export const VoiceTriggerCard = ({
             </Button>
           )}
 
-          {keywordMatched && (
+          {practiceMatched && (
             <button
               onClick={onResetMatch}
               className="text-xs font-bold text-slate-600 hover:text-slate-900 underline cursor-pointer"
             >
-              Reset Test & Test Duress PIN
+              Test PIN entry
             </button>
           )}
         </div>
+
+        {practiceActive && (
+          <p className="text-xs text-slate-600 font-medium">
+            Say your phrase now. This is only a test: nobody will be alerted. Real voice SOS is paused until the test ends, 60 seconds at most.
+          </p>
+        )}
 
         {transcript && (
           <div className="p-3 bg-white border border-slate-200 rounded-xl text-xs font-mono text-slate-900 shadow-xs">
@@ -83,7 +89,7 @@ export const VoiceTriggerCard = ({
           </div>
         )}
 
-        {keywordMatched && (
+        {practiceMatched && (
           <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center gap-3 text-emerald-900 text-xs font-bold shadow-xs">
             <CheckCircle2 className="w-6 h-6 text-emerald-600 shrink-0" />
             <div>
@@ -91,7 +97,7 @@ export const VoiceTriggerCard = ({
                 ✅ PRACTICE TEST PASSED: Secret Voice Phrase Matched!
               </span>
               <span className="text-[11px] text-emerald-700 font-medium">
-                (Note: This is a practice simulation. Real guardian & operator distress dispatch occurs automatically hands-free during an active journey).
+                Nobody was alerted. Outside this test, saying the phrase starts a real alert.
               </span>
             </div>
           </div>

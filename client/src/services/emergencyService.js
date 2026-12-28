@@ -9,9 +9,10 @@ export const triggerEmergency = async (latitude, longitude) => {
     return response.data;
 };
 
-export const resolveEmergency = async (emergencyId) => {
+export const resolveEmergency = async (emergencyId, pin) => {
     const response = await API.put('/emergency/resolve', {
         emergencyId,
+        pin,
     });
 
     return response.data;

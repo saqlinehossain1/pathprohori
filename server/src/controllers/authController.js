@@ -3,6 +3,8 @@ import mongoose from 'mongoose';
 import { User } from '../models/User.js';
 import { Trip } from '../models/Trip.js';
 import Notification from '../models/Notification.js';
+import { pinsWouldClash } from '../services/alarmPinService.js';
+import { hasOpenDuressAlert, toOwnerTrip, visibleActiveTripFilter } from '../services/duressViewService.js';
 
 const generateToken = (id) => {
   return jwt.sign({ id }, process.env.JWT_SECRET || 'fallback_secret', {
@@ -155,8 +157,13 @@ export const searchUsers = async (req, res, next) => {
 // @route   PUT /api/auth/profile
 export const updateProfile = async (req, res, next) => {
   try {
-    const user = await User.findById(req.user._id);
+    const user = await User.findById(req.user._id).select('+normalPin +fakePin');
     if (user) {
+      const { normalPin, fakePin, duressPin } = req.body;
+      if (await pinsWouldClash(user, { normalPin, fakePin, duressPin })) {
+        return res.status(400).json({ message: 'The two PINs must be different.' });
+      }
+
       user.name = req.body.name || user.name;
       user.phone = req.body.phone !== undefined ? req.body.phone : user.phone;
       if (req.body.gender) user.gender = req.body.gender;
@@ -262,10 +269,7 @@ export const updateUserSafetyStatus = async (req, res, next) => {
     await user.save();
 
     // Also sync with active trip if running
-    const activeTrip = await Trip.findOne({
-      user: user._id,
-      status: { $in: ['ACTIVE', 'SIGNAL_LOST', 'EMERGENCY', 'DURESS'] },
-    }).sort({ createdAt: -1 });
+    const activeTrip = await Trip.findOne(visibleActiveTripFilter(user._id)).sort({ createdAt: -1 });
 
     if (activeTrip) {
       activeTrip.safetyStatus = safetyStatus;
@@ -359,7 +363,7 @@ export const updateUserSafetyStatus = async (req, res, next) => {
           io.to(`user:${notif.recipientId}`).emit('COMMUTER_FEELING_UNSAFE', payload);
         });
       }
-    } else {
+    } else if (!(await hasOpenDuressAlert(user._id))) {
       // Marked SAFE - Resolve all unresolved warning/emergency notifications for this commuter (expire in 48h)
       const fortyEightHoursLater = new Date(now.getTime() + 48 * 60 * 60 * 1000);
       await Notification.updateMany(
@@ -392,7 +396,7 @@ export const updateUserSafetyStatus = async (req, res, next) => {
       safetyStatus: user.safetyStatus,
       safetyStatusLocation: user.safetyStatusLocation,
       safetyStatusChangedAt: user.safetyStatusChangedAt,
-      activeTrip: activeTrip || null,
+      activeTrip: toOwnerTrip(activeTrip) || null,
     });
   } catch (error) {
     next(error);

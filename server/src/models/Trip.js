@@ -102,6 +102,11 @@ const tripSchema = new mongoose.Schema(
     duressTriggeredAt: {
       type: Date,
     },
+    // What the commuter's own phone shows while status is DURESS (see duressViewService).
+    duressView: {
+      type: String,
+      enum: ['ACTIVE', 'COMPLETED'],
+    },
     duressLastLocation: {
       lat: { type: Number },
       lng: { type: Number },

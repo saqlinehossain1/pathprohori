@@ -464,7 +464,7 @@ export const DashboardTransitMapWidget = ({
           loading={deactivating}
           onDeactivate={handleFinishWithPin}
           title="Finish Journey — Enter PIN"
-          description="Enter your normal PIN to finish this journey safely."
+          description="Enter your 4-digit PIN to finish this journey."
         />
 
         {/* Panic SOS Grace Countdown Modal */}

@@ -1,4 +1,5 @@
-import React, { createContext, useEffect, useState, useContext } from 'react';
+import React, { createContext, useEffect, useRef, useState, useContext } from 'react';
+import { isResolvedAlert } from '../utils/emergencyMatch';
 import { socket } from '../services/socket';
 import { AuthContext } from './AuthContext';
 
@@ -76,6 +77,11 @@ export const SocketProvider = ({ children }) => {
 
   const [latestEmergencyAlert, setLatestEmergencyAlert] = useState(null);
   const [showGuardianModal, setShowGuardianModal] = useState(false);
+  const latestEmergencyAlertRef = useRef(null);
+
+  useEffect(() => {
+    latestEmergencyAlertRef.current = latestEmergencyAlert;
+  }, [latestEmergencyAlert]);
 
   useEffect(() => {
     if (!socket) return;
@@ -83,22 +89,16 @@ export const SocketProvider = ({ children }) => {
     const handleEmergencyBroadcast = (alertData) => {
       if (String(alertData.commuterId) === String(user?._id)) return;
       console.warn('🚨 REAL-TIME GUARDIAN EMERGENCY SIGNAL RECEIVED:', alertData);
+      latestEmergencyAlertRef.current = alertData;
       setLatestEmergencyAlert(alertData);
       setShowGuardianModal(true);
     };
 
     const handleEmergencyResolved = (data) => {
-      setLatestEmergencyAlert((current) => {
-        if (!current) return null;
-        const resolvedIds = (data?.emergencyIds || [data?.emergencyId]).map(String).filter(Boolean);
-        const isMatch =
-          resolvedIds.includes(String(current.emergencyId)) ||
-          resolvedIds.includes(String(current._id)) ||
-          resolvedIds.includes(String(current.id)) ||
-          (data?.tripId && String(data.tripId) === String(current.tripId)) ||
-          (data?.userId && String(data.userId) === String(current.commuterId));
-        return isMatch ? null : current;
-      });
+      // Someone else's emergency ending must not close the alert on screen.
+      if (!isResolvedAlert(data, latestEmergencyAlertRef.current)) return;
+      latestEmergencyAlertRef.current = null;
+      setLatestEmergencyAlert(null);
       setShowGuardianModal(false);
     };
 

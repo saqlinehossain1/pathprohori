@@ -194,6 +194,8 @@ export const NotificationProvider = ({ children }) => {
     };
 
     const handleDuressEscalated = (data) => {
+      // Never show it on the phone where the PIN was entered.
+      if (String(data.userId) === String(userId)) return;
       const escalatedIds = data.emergencyIds || [data.emergencyId];
       setNotifications((prev) =>
         prev.map((notification) =>

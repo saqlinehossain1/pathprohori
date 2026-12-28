@@ -53,7 +53,7 @@ export const DuressPinModal = ({
         <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl flex items-center gap-3 text-rose-800 text-xs font-semibold">
           <ShieldAlert className="w-5 h-5 text-rose-600 flex-shrink-0" />
           <span>
-            {description || 'Enter your 4-digit deactivation PIN. Your separate silent alarm PIN sends a covert critical alert.'}
+            {description || 'Enter your 4-digit PIN.'}
           </span>
         </div>
 

@@ -19,6 +19,7 @@ import {
   EyeOff,
   LocateFixed,
 } from 'lucide-react';
+import { isResolvedTrip } from '../utils/emergencyMatch';
 import tripApi from '../api/tripApi';
 import { socket } from '../services/socket';
 import EvidenceLockerViewer from '../components/emergency/EvidenceLockerViewer';
@@ -221,7 +222,9 @@ export const PublicLiveTracking = () => {
       setErrorMessage(data.message || 'The live tracking session has concluded.');
     };
 
-    const onEmergencyResolved = () => {
+    const onEmergencyResolved = (data) => {
+      // This event reaches every open page; only react when it is about this trip.
+      if (!isResolvedTrip(data, tripId)) return;
       setTripStatus('RESOLVED');
     };
 

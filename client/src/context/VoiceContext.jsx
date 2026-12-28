@@ -6,6 +6,9 @@ import { tripApi } from '../api/tripApi';
 import { triggerEmergency as triggerStandaloneEmergency, resolveEmergency as resolveStandaloneEmergency } from '../services/emergencyService';
 import { captureEvidenceBurst } from '../services/evidenceLockerService';
 
+// A forgotten voice test must not leave the real voice SOS paused.
+const PRACTICE_TIMEOUT_MS = 60000;
+
 export const VoiceContext = createContext();
 
 // Web Audio API: synthesize crisp countdown warning tick
@@ -83,6 +86,9 @@ export const VoiceProvider = ({ children }) => {
   const [isListening, setIsListening] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [keywordMatched, setKeywordMatched] = useState(false);
+  // Voice test: hears the phrase but can never raise an alarm.
+  const [practiceActive, setPracticeActive] = useState(false);
+  const [practiceMatched, setPracticeMatched] = useState(false);
   const [savingPhrase, setSavingPhrase] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
 
@@ -117,6 +123,17 @@ export const VoiceProvider = ({ children }) => {
   const gracefulUiTimeoutRef = useRef(null);
   const countdownIntervalRef = useRef(null);
   const rollingSpeechRef = useRef({ text: '', updatedAt: 0 });
+  const practiceRef = useRef(false);
+  const practiceTimeoutRef = useRef(null);
+
+  const clearPractice = useCallback(() => {
+    practiceRef.current = false;
+    setPracticeActive(false);
+    if (practiceTimeoutRef.current) {
+      clearTimeout(practiceTimeoutRef.current);
+      practiceTimeoutRef.current = null;
+    }
+  }, []);
 
   // Sync refs with state
   useEffect(() => {
@@ -193,6 +210,9 @@ export const VoiceProvider = ({ children }) => {
 
   // Stop Speech Recognition
   const stopListening = useCallback(() => {
+    clearPractice();
+    // Words already heard must not count once listening starts again.
+    rollingSpeechRef.current = { text: '', updatedAt: 0 };
     intentionalStopRef.current = true;
     isStartingRef.current = false;
     isListeningRef.current = false;
@@ -296,6 +316,7 @@ export const VoiceProvider = ({ children }) => {
   // Start 10-Second Alarm Countdown Timer immediately when phrase is detected
   const triggerAlarmTimer = useCallback((isDuress = false) => {
     if (alarmTimerActiveRef.current || emergencyActiveRef.current) return;
+    clearPractice();
 
     console.warn('🚨 INITIATING 10-SECOND EMERGENCY ALARM COUNTDOWN TIMER!');
     phraseMatchedRef.current = true;
@@ -355,9 +376,14 @@ export const VoiceProvider = ({ children }) => {
     try {
       const currentTrip = activeTripRef.current;
       if (currentTrip && currentTrip._id) {
-        await tripApi.deactivateAlarm(currentTrip._id, { pinCode: pin, pin });
+        const res = await tripApi.deactivateAlarm(currentTrip._id, { pinCode: pin, pin });
+        if (setActiveTrip) {
+          setActiveTrip((prev) =>
+            prev ? { ...prev, status: res.status || 'ACTIVE', emergencySource: undefined } : prev
+          );
+        }
       } else {
-        await resolveStandaloneEmergency(activeEmergencyId);
+        await resolveStandaloneEmergency(activeEmergencyId, pin);
       }
 
       setEmergencyActive(false);
@@ -378,7 +404,7 @@ export const VoiceProvider = ({ children }) => {
     } finally {
       setDeactivatingAlarm(false);
     }
-  }, [activeEmergencyId]);
+  }, [activeEmergencyId, setActiveTrip]);
 
   // Start Speech Recognition (stable, zero-jitter lifecycle)
   const startListening = useCallback(() => {
@@ -489,6 +515,11 @@ export const VoiceProvider = ({ children }) => {
             return cleanText.includes(cleanTarget) || repeatedMatch;
           });
 
+        if (practiceRef.current) {
+          if (isMatch) setPracticeMatched(true);
+          return;
+        }
+
         if (
           isMatch &&
           !phraseMatchedRef.current &&
@@ -509,6 +540,7 @@ export const VoiceProvider = ({ children }) => {
           intentionalStopRef.current = true;
           permissionDeniedRef.current = true;
           isListeningRef.current = false;
+          clearPractice();
           setPermissionDenied(true);
           setIsListening(false);
         } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
@@ -524,7 +556,7 @@ export const VoiceProvider = ({ children }) => {
 
         const shouldKeepListening =
           !intentionalStopRef.current &&
-          handsFreeActiveRef.current &&
+          (handsFreeActiveRef.current || practiceRef.current) &&
           !alarmTimerActiveRef.current &&
           !emergencyActiveRef.current &&
           !phraseMatchedRef.current &&
@@ -554,7 +586,7 @@ export const VoiceProvider = ({ children }) => {
           recognitionRef.current = null;
           if (
             !intentionalStopRef.current &&
-            handsFreeActiveRef.current &&
+            (handsFreeActiveRef.current || practiceRef.current) &&
             !alarmTimerActiveRef.current &&
             !emergencyActiveRef.current &&
             !phraseMatchedRef.current &&
@@ -574,6 +606,32 @@ export const VoiceProvider = ({ children }) => {
       return false;
     }
   }, [triggerAlarmTimer]);
+
+  // Ends the voice test and, if hands-free is on, brings the real voice SOS back with a
+  // fresh recogniser so the practised phrase is not heard again as a real one.
+  const stopPractice = useCallback(() => {
+    if (!practiceRef.current) return;
+    stopListening();
+    if (handsFreeActiveRef.current) {
+      setTimeout(() => {
+        if (handsFreeActiveRef.current && !practiceRef.current) startListening();
+      }, 500);
+    }
+  }, [startListening, stopListening]);
+
+  const startPractice = useCallback(() => {
+    setPracticeMatched(false);
+    // Set first: a phrase heard from here on is only practice.
+    practiceRef.current = true;
+    if (!startListening()) {
+      practiceRef.current = false;
+      return false;
+    }
+    setPracticeActive(true);
+    if (practiceTimeoutRef.current) clearTimeout(practiceTimeoutRef.current);
+    practiceTimeoutRef.current = setTimeout(stopPractice, PRACTICE_TIMEOUT_MS);
+    return true;
+  }, [startListening, stopPractice]);
 
   // Auto-activate voice listening on mount / entry to website & handle tab visibility
   useEffect(() => {
@@ -601,6 +659,7 @@ export const VoiceProvider = ({ children }) => {
 
       const handleVisibilityChange = () => {
         if (document.hidden) {
+          clearPractice();
           if (recognitionRef.current) {
             intentionalStopRef.current = true;
             isStartingRef.current = false;
@@ -643,6 +702,7 @@ export const VoiceProvider = ({ children }) => {
     return () => {
       intentionalStopRef.current = true;
       if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+      if (practiceTimeoutRef.current) clearTimeout(practiceTimeoutRef.current);
       if (restartTimeoutRef.current) clearTimeout(restartTimeoutRef.current);
       if (gracefulUiTimeoutRef.current) clearTimeout(gracefulUiTimeoutRef.current);
       if (recognitionRef.current) {
@@ -670,6 +730,10 @@ export const VoiceProvider = ({ children }) => {
         saveSettings,
         startListening,
         stopListening,
+        practiceActive,
+        practiceMatched,
+        startPractice,
+        stopPractice,
         handsFreeActive,
         setHandsFreeActive,
         permissionDenied,

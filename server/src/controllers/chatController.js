@@ -1,5 +1,6 @@
 import { Incident } from '../models/Incident.js';
 import { Trip } from '../models/Trip.js';
+import { ownerTripStatus, visibleActiveTripFilter } from '../services/duressViewService.js';
 
 /**
  * Text-only AI safety companion for PathProhori commuters and guardians.
@@ -29,11 +30,8 @@ export const chatWithAssistant = async (req, res) => {
     let activeTrip = null;
     let tripContextAvailable = true;
     try {
-      activeTrip = await Trip.findOne({
-        user: req.user._id,
-        status: { $in: ['ACTIVE', 'SIGNAL_LOST', 'EMERGENCY', 'DURESS'] },
-      })
-        .select('vehicleType numberPlate startingLocation destination status')
+      activeTrip = await Trip.findOne(visibleActiveTripFilter(req.user._id))
+        .select('vehicleType numberPlate startingLocation destination status duressView')
         .sort({ createdAt: -1 })
         .lean();
     } catch (error) {
@@ -84,7 +82,7 @@ export const chatWithAssistant = async (req, res) => {
         : 'No recent active hazard reports in the immediate radius. This does not guarantee the area is safe.';
 
     const tripSummary = activeTrip
-      ? `Active ride: ${activeTrip.vehicleType} (${activeTrip.numberPlate || 'No plate'}) from "${activeTrip.startingLocation}" to "${activeTrip.destination}" (status: ${activeTrip.status}).`
+      ? `Active ride: ${activeTrip.vehicleType} (${activeTrip.numberPlate || 'No plate'}) from "${activeTrip.startingLocation}" to "${activeTrip.destination}" (status: ${ownerTripStatus(activeTrip)}).`
       : tripContextAvailable
         ? 'No active ride logged right now.'
         : 'Active ride details could not be loaded.';

@@ -6,6 +6,8 @@ import Notification from '../models/Notification.js';
 import { getIO } from '../socket.js';
 import cloudinary from '../config/cloudinary.js';
 import { dispatchMultiChannelEmergencyAlert } from '../services/emergencyBroadcaster.js';
+import { checkAlarmPin, loadUserWithPins, INCORRECT_PIN_MESSAGE } from '../services/alarmPinService.js';
+import { emitToOthers, restoreTripAfterEmergency } from '../services/duressViewService.js';
 
 const translateLocation = (str) => {
     if (!str) return '';
@@ -229,51 +231,37 @@ export const resolveEmergency = async (req, res, next) => {
             emergency = await Emergency.findOne({ user: req.user._id, status: 'ACTIVE' }).sort({ createdAt: -1 });
         }
 
-        // Check PIN if provided
-        if (pinToVerify) {
-            const user = await User.findById(req.user._id).select('+normalPin +fakePin');
-            let isNormalMatch = false;
-            let isDuressMatch = false;
+        // A PIN is always required. Without this, any request would cancel a live alert.
+        const user = await loadUserWithPins(req.user._id);
+        const pinResult = await checkAlarmPin(user, pinToVerify);
+        if (!pinResult) {
+            return res.status(400).json({ message: INCORRECT_PIN_MESSAGE });
+        }
 
-            if (user?.normalPin) {
-                isNormalMatch = await user.matchNormalPin(pinToVerify);
-            }
-            if (!isNormalMatch && user?.safetyPin) {
-                isNormalMatch = pinToVerify === String(user.safetyPin).trim();
-            }
-            if (!isNormalMatch && !user?.normalPin && pinToVerify === '1234') {
-                isNormalMatch = true;
-            }
+        // Both PINs send this same reply, so the screen cannot tell them apart.
+        const sendResolvedReply = () =>
+            res.json({
+                success: true,
+                message: 'Emergency resolved successfully.',
+                emergencyId: emergency?._id || emergencyId,
+            });
 
-            if (user?.fakePin) {
-                isDuressMatch = await user.matchFakePin(pinToVerify);
+        if (pinResult === 'DURESS') {
+            if (emergency) {
+                // Stays ACTIVE, so guardians still see it after a reload.
+                emergency.alertType = 'SILENT_DURESS';
+                emergency.severity = 'CRITICAL';
+                await emergency.save();
             }
-            if (!isDuressMatch && user?.duressPin) {
-                isDuressMatch = pinToVerify === String(user.duressPin).trim();
-            }
-            if (!isDuressMatch && !user?.fakePin && pinToVerify === '9999') {
-                isDuressMatch = true;
-            }
-
-            if (!isNormalMatch && !isDuressMatch) {
-                return res.status(400).json({ message: 'Invalid safety PIN. Enter 1234 or your configured deactivation PIN.' });
-            }
-
-            if (isDuressMatch && !isNormalMatch) {
-                const io = getIO();
-                io.emit('EMERGENCY_DURESS_ESCALATED', {
-                    emergencyId: emergency?._id || emergencyId,
-                    userId: req.user._id,
-                    commuterId: req.user._id,
-                    message: `🚨 COVERT DURESS ALERT: ${req.user.name} entered silent duress PIN under potential coercion.`,
-                    escalatedAt: new Date().toISOString(),
-                });
-                return res.json({
-                    success: true,
-                    message: 'Emergency resolved successfully.',
-                    status: 'DURESS',
-                });
-            }
+            emitToOthers(getIO(), req.user._id, 'EMERGENCY_DURESS_ESCALATED', {
+                emergencyId: emergency?._id || emergencyId,
+                tripId: emergency?.trip,
+                userId: req.user._id,
+                commuterId: req.user._id,
+                message: `🚨 COVERT DURESS ALERT: ${req.user.name} entered silent duress PIN under potential coercion.`,
+                escalatedAt: new Date().toISOString(),
+            });
+            return sendResolvedReply();
         }
 
         if (emergency) {
@@ -284,8 +272,7 @@ export const resolveEmergency = async (req, res, next) => {
             if (emergency.trip) {
                 const trip = await Trip.findById(emergency.trip);
                 if (trip && (trip.status === 'EMERGENCY' || trip.status === 'DURESS')) {
-                    trip.status = 'ACTIVE';
-                    trip.emergencySource = undefined;
+                    restoreTripAfterEmergency(trip);
                     await trip.save();
                 }
             }
@@ -320,11 +307,7 @@ export const resolveEmergency = async (req, res, next) => {
             });
         }
 
-        return res.json({
-            success: true,
-            message: 'Emergency resolved successfully.',
-            emergencyId: emergency?._id || emergencyId,
-        });
+        return sendResolvedReply();
     } catch (error) {
         console.error('[Resolve Emergency Error]', error);
         next(error);
@@ -383,8 +366,7 @@ export const resolveMonitoredEmergency = async (req, res, next) => {
         if (emergency.trip) {
             const trip = await Trip.findById(emergency.trip);
             if (trip && (trip.status === 'EMERGENCY' || trip.status === 'DURESS')) {
-                trip.status = 'ACTIVE';
-                trip.emergencySource = undefined;
+                restoreTripAfterEmergency(trip);
                 await trip.save();
             }
         }

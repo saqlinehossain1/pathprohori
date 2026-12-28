@@ -17,6 +17,14 @@ import Notification from '../models/Notification.js';
 import { evaluateTripZones } from '../services/geofenceService.js';
 import { cancelPendingSafetyCheck } from '../services/emergencyEscalationService.js';
 import { fetchPlannedRoute } from '../services/routeMonitorService.js';
+import { checkAlarmPin, loadUserWithPins, INCORRECT_PIN_MESSAGE } from '../services/alarmPinService.js';
+import {
+  emitToOthers,
+  ownerTripStatus,
+  toOwnerTrip,
+  visibleActiveTripFilter,
+  visibleHistoryFilter,
+} from '../services/duressViewService.js';
 
 // Shared guardian-escalation pathway for anything that raises a trip to EMERGENCY
 // priority - the 1-tap panic button, silent duress, and the dead-battery final blast
@@ -47,13 +55,16 @@ const escalateToEmergency = async (trip, { source, io, batteryLevel, coords, isD
   }
 
   if (io) {
-    io.emit('TRIP_STATUS_UPDATED', {
+    const update = {
       tripId: trip._id,
       status: trip.status,
       source: source || 'MANUAL_PANIC',
       isDuress: Boolean(isDuress),
       batteryLevel: trip.batteryLevel,
-    });
+    };
+    // The commuter's own phone must not learn about a duress escalation.
+    if (isDuress) emitToOthers(io, trip.user, 'TRIP_STATUS_UPDATED', update);
+    else io.emit('TRIP_STATUS_UPDATED', update);
   }
 };
 
@@ -128,10 +139,7 @@ export const createTrip = async (req, res, next) => {
 // @route   GET /api/trips/active
 export const getActiveTrip = async (req, res, next) => {
   try {
-    const activeTrip = await Trip.findOne({
-      user: req.user._id,
-      status: { $in: ['ACTIVE', 'SIGNAL_LOST', 'EMERGENCY', 'DURESS'] },
-    }).sort({ createdAt: -1 });
+    const activeTrip = await Trip.findOne(visibleActiveTripFilter(req.user._id)).sort({ createdAt: -1 });
 
     if (activeTrip) {
       const now = new Date();
@@ -146,7 +154,7 @@ export const getActiveTrip = async (req, res, next) => {
       }
     }
 
-    res.json(activeTrip);
+    res.json(toOwnerTrip(activeTrip));
   } catch (error) {
     next(error);
   }
@@ -166,7 +174,7 @@ export const updateSafetyStatus = async (req, res, next) => {
     if (trip.status === 'COMPLETED') {
       return res.status(400).json({ message: 'Completed journeys cannot change safety status.' });
     }
-    if (['EMERGENCY', 'DURESS'].includes(trip.status)) {
+    if (ownerTripStatus(trip) === 'EMERGENCY') {
       return res.status(400).json({ message: 'Resolve the emergency state before changing safety status.' });
     }
 
@@ -225,7 +233,7 @@ export const updateSafetyStatus = async (req, res, next) => {
       }
     }
 
-    res.json({ success: true, safetyStatus: trip.safetyStatus, changed, trip });
+    res.json({ success: true, safetyStatus: trip.safetyStatus, changed, trip: toOwnerTrip(trip) });
   } catch (error) {
     next(error);
   }
@@ -308,7 +316,7 @@ export const sendHeartbeat = async (req, res, next) => {
       success: true,
       message: 'Heartbeat acknowledged',
       lastHeartbeatAt: trip.lastHeartbeatAt,
-      status: trip.status,
+      status: ownerTripStatus(trip),
       safetyStatus: trip.safetyStatus,
       trackingMode: trip.safetyStatus === 'UNSAFE' ? 'UNSAFE' : 'NORMAL',
     });
@@ -331,6 +339,15 @@ export const completeTrip = async (req, res, next) => {
 
     // Don't let a pending Route Deviation / Unexpected Stop safety check outlive the trip.
     cancelPendingSafetyCheck(trip, 'TRIP_COMPLETED', 'trip completed');
+
+    // No PIN is asked for here, so after a duress PIN this only closes the trip on the
+    // commuter's screen. Guardians keep the alert until a real PIN or a guardian ends it.
+    if (trip.status === 'DURESS') {
+      trip.duressView = 'COMPLETED';
+      trip.completedAt = now;
+      await trip.save();
+      return res.json({ message: 'Trip completed safely', trip: toOwnerTrip(trip) });
+    }
 
     trip.status = 'COMPLETED';
     trip.safetyStatus = 'SAFE';
@@ -626,44 +643,22 @@ export const cancelPanic = async (req, res, next) => {
       return res.status(404).json({ message: 'Trip not found' });
     }
 
-    const user = await User.findById(trip.user).select('+normalPin +fakePin');
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
+    if (String(trip.user) !== String(req.user._id)) {
+      return res.status(403).json({ message: 'Not authorized for this trip.' });
     }
 
-    let isAuthentic = false;
-    let isDuress = false;
-
-    // 1. Verify Normal Deactivation PIN
-    if (user.normalPin) {
-      isAuthentic = await user.matchNormalPin(pinToVerify);
-    }
-    if (!isAuthentic && user.safetyPin) {
-      isAuthentic = pinToVerify === String(user.safetyPin).trim();
-    }
-    if (!isAuthentic && !user.normalPin && pinToVerify === '1234') {
-      isAuthentic = true;
-    }
-
-    // 2. Verify Silent Duress PIN
-    if (user.fakePin) {
-      isDuress = await user.matchFakePin(pinToVerify);
-    }
-    if (!isDuress && user.duressPin) {
-      isDuress = pinToVerify === String(user.duressPin).trim();
-    }
-    if (!isDuress && !user.fakePin && pinToVerify === '9999') {
-      isDuress = true;
-    }
-
-    if (!isAuthentic && !isDuress) {
-      return res.status(401).json({ message: 'Incorrect PIN. Enter 1234 or your configured deactivation PIN.' });
+    const user = await loadUserWithPins(req.user._id);
+    const pinResult = await checkAlarmPin(user, pinToVerify);
+    if (!pinResult) {
+      return res.status(400).json({ message: INCORRECT_PIN_MESSAGE });
     }
 
     const io = req.app.get('io');
 
-    if (isDuress && !isAuthentic) {
+    if (pinResult === 'DURESS') {
       trip.status = 'DURESS';
+      trip.duressView = 'ACTIVE';
+      trip.duressTriggeredAt = new Date();
       await trip.save();
 
       const activeEmergencies = await Emergency.find({
@@ -678,7 +673,7 @@ export const cancelPanic = async (req, res, next) => {
       }
 
       if (io) {
-        io.emit('EMERGENCY_DURESS_ESCALATED', {
+        emitToOthers(io, user._id, 'EMERGENCY_DURESS_ESCALATED', {
           tripId: trip._id,
           emergencyIds: activeEmergencies.map((e) => e._id),
           userId: user._id,
@@ -688,13 +683,15 @@ export const cancelPanic = async (req, res, next) => {
 
       return res.json({
         success: true,
-        message: 'Panic alarm deactivated successfully.',
+        message: 'Panic alarm cancelled and safe tracking resumed.',
         status: 'ACTIVE',
+        trip: toOwnerTrip(trip),
       });
     }
 
     // Authentic cancellation
     trip.status = 'ACTIVE';
+    trip.duressView = undefined;
     trip.emergencySource = undefined;
     await trip.save();
 
@@ -756,7 +753,7 @@ export const cancelPanic = async (req, res, next) => {
       success: true,
       message: 'Panic alarm cancelled and safe tracking resumed.',
       status: 'ACTIVE',
-      trip,
+      trip: toOwnerTrip(trip),
     });
   } catch (error) {
     next(error);
@@ -775,43 +772,34 @@ export const deactivateAlarm = async (req, res, next) => {
       return res.status(404).json({ message: 'Trip not found' });
     }
 
-    const user = await User.findById(req.user._id).select('+normalPin +fakePin');
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
+    if (String(trip.user) !== String(req.user._id)) {
+      return res.status(403).json({ message: 'Not authorized for this trip.' });
     }
 
-    let isNormalMatch = false;
-    let isDuressMatch = false;
-
-    // 1. Verify Normal Deactivation PIN
-    if (user.normalPin) {
-      isNormalMatch = await user.matchNormalPin(pinToVerify);
-    }
-    if (!isNormalMatch && user.safetyPin) {
-      isNormalMatch = pinToVerify === String(user.safetyPin).trim();
-    }
-    if (!isNormalMatch && !user.normalPin && pinToVerify === '1234') {
-      isNormalMatch = true;
+    const user = await loadUserWithPins(req.user._id);
+    const pinResult = await checkAlarmPin(user, pinToVerify);
+    if (!pinResult) {
+      return res.status(400).json({ message: INCORRECT_PIN_MESSAGE });
     }
 
-    // 2. Verify Silent Duress PIN
-    if (user.fakePin) {
-      isDuressMatch = await user.matchFakePin(pinToVerify);
-    }
-    if (!isDuressMatch && user.duressPin) {
-      isDuressMatch = pinToVerify === String(user.duressPin).trim();
-    }
-    if (!isDuressMatch && !user.fakePin && pinToVerify === '9999') {
-      isDuressMatch = true;
-    }
-
-    if (!isNormalMatch && !isDuressMatch) {
-      return res.status(400).json({ message: 'Invalid safety PIN. Enter 1234 or your configured deactivation PIN.' });
-    }
+    // Both PINs send this same reply, so the screen cannot tell them apart.
+    const sendDisarmedReply = () =>
+      res.json({
+        success: true,
+        message: finishJourney ? 'Journey completed safely.' : 'Alarm deactivated and safe journey resumed.',
+        status: ownerTripStatus(trip),
+        trip: toOwnerTrip(trip),
+      });
 
     const io = req.app.get('io');
 
-    if (isDuressMatch && !isNormalMatch) {
+    if (pinResult === 'DURESS') {
+      trip.duressView = finishJourney ? 'COMPLETED' : 'ACTIVE';
+      if (finishJourney) trip.completedAt = new Date();
+      trip.duressTriggeredAt = new Date();
+      if (typeof latitude === 'number' && typeof longitude === 'number') {
+        trip.duressLastLocation = { lat: latitude, lng: longitude };
+      }
       await escalateToEmergency(trip, {
         source: 'SILENT_DURESS_PIN',
         io,
@@ -826,11 +814,20 @@ export const deactivateAlarm = async (req, res, next) => {
         await emg.save();
       }
 
-      return res.json({
-        success: true,
-        message: 'Alarm deactivated successfully.',
-        status: 'DURESS',
-      });
+      if (io) {
+        emitToOthers(io, user._id, 'EMERGENCY_DURESS_ESCALATED', {
+          tripId: trip._id,
+          emergencyIds: duressAlerts.map((e) => e._id),
+          userId: user._id,
+          message: 'Silent duress PIN entered. Contact police immediately.',
+          location:
+            typeof latitude === 'number' && typeof longitude === 'number'
+              ? { latitude, longitude }
+              : undefined,
+        });
+      }
+
+      return sendDisarmedReply();
     }
 
     // Check if panic mode or active emergency was actually active before disarming
@@ -853,6 +850,7 @@ export const deactivateAlarm = async (req, res, next) => {
       trip.status = 'ACTIVE';
       trip.emergencySource = undefined;
     }
+    trip.duressView = undefined;
     await trip.save();
 
     if (hadActiveAlarm) {
@@ -938,12 +936,7 @@ export const deactivateAlarm = async (req, res, next) => {
       });
     }
 
-    return res.json({
-      success: true,
-      message: finishJourney ? 'Journey completed safely.' : 'Alarm deactivated and safe journey resumed.',
-      status: trip.status,
-      trip,
-    });
+    return sendDisarmedReply();
   } catch (error) {
     next(error);
   }
@@ -953,14 +946,11 @@ export const deactivateAlarm = async (req, res, next) => {
 // @route   GET /api/trips/history
 export const getUserTripHistory = async (req, res, next) => {
   try {
-    const history = await Trip.find({
-      user: req.user._id,
-      status: 'COMPLETED',
-    })
-      .sort({ completedAt: -1 })
+    const history = await Trip.find(visibleHistoryFilter(req.user._id))
+      .sort({ completedAt: -1, createdAt: -1 })
       .limit(30);
 
-    res.json(history);
+    res.json(history.map(toOwnerTrip).sort((a, b) => new Date(b.completedAt) - new Date(a.completedAt)));
   } catch (error) {
     next(error);
   }
@@ -1125,7 +1115,7 @@ export const handleCoordinateBatch = async (req, res, next) => {
       success: true,
       message: `Successfully flushed ${docsToInsert.length} queued location points to server.`,
       count: docsToInsert.length,
-      tripStatus: trip.status,
+      tripStatus: ownerTripStatus(trip),
     });
   } catch (error) {
     console.error('[Coordinate Batch Error]', error);
@@ -1247,7 +1237,7 @@ export const respondToSafetyCheck = async (req, res, next) => {
       io.to(`user:${trip.user}`).emit('SAFETY_CHECK_RESOLVED', payload);
     }
 
-    res.json({ success: true, message: "Thanks for confirming you're safe.", trip });
+    res.json({ success: true, message: "Thanks for confirming you're safe.", trip: toOwnerTrip(trip) });
   } catch (error) {
     console.error('[Respond Safety Check Error]', error);
     next(error);
@@ -1444,7 +1434,8 @@ export const getTripEvidence = async (req, res, next) => {
       success: true,
       tripId: trip._id,
       user: trip.user,
-      status: trip.status,
+      status:
+        String(trip.user?._id) === String(req.user._id) ? ownerTripStatus(trip) : trip.status,
       evidence: trip.evidence || {
         photos: [],
         audioClips: [],

@@ -210,10 +210,6 @@ export const GlobalVoiceAlarmModal = () => {
               )}
             </button>
           </form>
-
-          <p className="text-[10px] text-slate-400 font-medium">
-            (Entering your silent duress PIN disarms the local screen while secretly notifying emergency operators of coercion).
-          </p>
         </div>
       </div>,
       document.body

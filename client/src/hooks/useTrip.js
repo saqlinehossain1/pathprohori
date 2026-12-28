@@ -56,7 +56,8 @@ export const useTrip = () => {
           if (!prev || String(prev._id) !== String(data.tripId)) return prev;
           return {
             ...prev,
-            status: data.status || prev.status,
+            // Never let this phone show that a duress PIN was used.
+            status: data.status && data.status !== 'DURESS' ? data.status : prev.status,
             safetyStatus: data.safetyStatus !== undefined ? data.safetyStatus : prev.safetyStatus,
           };
         });

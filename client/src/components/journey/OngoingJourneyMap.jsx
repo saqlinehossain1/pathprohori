@@ -835,7 +835,7 @@ export const OngoingJourneyMap = ({
         loading={deactivating}
         onDeactivate={handleDuressDeactivate}
         title={isEndingJourneyWithPin ? 'Finish Journey — Enter PIN' : 'Emergency Mode Active — Enter PIN'}
-        description={isEndingJourneyWithPin ? 'Enter your normal PIN to finish this journey safely.' : undefined}
+        description={isEndingJourneyWithPin ? 'Enter your 4-digit PIN to finish this journey.' : undefined}
       />
 
       {/* ROUTE DEVIATION / UNEXPECTED STOP SAFETY CHECK MODAL */}
