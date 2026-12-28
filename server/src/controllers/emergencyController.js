@@ -5,7 +5,7 @@ import { User } from '../models/User.js';
 import Notification from '../models/Notification.js';
 import { getIO } from '../socket.js';
 import cloudinary from '../config/cloudinary.js';
-import { dispatchMultiChannelEmergencyAlert } from '../services/emergencyBroadcaster.js';
+import { findSosPosition, raiseStandaloneSos } from '../services/sosService.js';
 import { checkAlarmPin, loadUserWithPins, INCORRECT_PIN_MESSAGE } from '../services/alarmPinService.js';
 import { emitToOthers, restoreTripAfterEmergency } from '../services/duressViewService.js';
 
@@ -42,6 +42,7 @@ export const getReverseGeocodedAddress = async (lat, lng) => {
                 headers: {
                     'User-Agent': 'PathProhori/1.0 (contact@pathprohori.com)',
                 },
+                signal: AbortSignal.timeout(3000),
             }
         );
 
@@ -83,7 +84,8 @@ export const getReverseGeocodedAddress = async (lat, lng) => {
     // Backup: BigDataCloud Reverse Geocode (100% English)
     try {
         const bdcRes = await fetch(
-            `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=en`
+            `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=en`,
+            { signal: AbortSignal.timeout(3000) }
         );
         if (bdcRes.ok) {
             const bdcData = await bdcRes.json();
@@ -106,99 +108,19 @@ export const getReverseGeocodedAddress = async (lat, lng) => {
 
 export const triggerEmergency = async (req, res, next) => {
     try {
-        const { latitude, longitude } = req.body;
+        const { latitude, longitude, locationAt } = req.body;
 
-        // Validate location
-        if (
-            typeof latitude !== 'number' ||
-            typeof longitude !== 'number'
-        ) {
-            return res.status(400).json({
-                message: 'Valid latitude and longitude are required.',
-            });
-        }
-
-        // Get current user
-        const user = await User.findById(req.user._id);
-
+        const user = await User.findById(req.user._id).populate(
+            'guardians.user',
+            'name email phone pushSubscription'
+        );
         if (!user) {
-            return res.status(404).json({
-                message: 'User not found.',
-            });
+            return res.status(404).json({ message: 'User not found.' });
         }
 
-        // Perform server-side reverse geocoding
-        const address = await getReverseGeocodedAddress(latitude, longitude);
-
-        // Create emergency
-        const emergency = await Emergency.create({
-            user: user._id,
-            location: {
-                latitude,
-                longitude,
-                address,
-            },
-            status: 'ACTIVE',
-        });
-
-        /*
-         * Find all target recipients when an emergency is triggered:
-         * 1. Users listed in this user's guardians[] array (whether commuter or guardian role).
-         * 2. Users who listed this user in their guardians[] array.
-         * 3. Users with role 'guardian', 'operator', or 'admin'.
-         */
-        const myGuardianEmails = (user.guardians || [])
-            .map((g) => g.email)
-            .filter(Boolean);
-
-        const usersWhoAssignedMe = await User.find({
-            'guardians.email': { $regex: new RegExp(`^${user.email.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')}$`, 'i') },
-        }).select('_id email');
-
-        const assignedUserIds = usersWhoAssignedMe.map((u) => u._id);
-        const emailRegexes = myGuardianEmails.map((e) => new RegExp(`^${e.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')}$`, 'i'));
-
-        let recipientQuery = {
-            $or: [
-                { role: { $in: ['guardian', 'operator', 'admin'] } },
-                ...(emailRegexes.length > 0 ? [{ email: { $in: emailRegexes } }] : []),
-                ...(assignedUserIds.length > 0 ? [{ _id: { $in: assignedUserIds } }] : []),
-            ],
-        };
-
-        let recipients = await User.find(recipientQuery);
-
-        // Exclude the sender (the user who triggered the emergency) from receiving guardian alerts
-        recipients = recipients.filter((r) => r._id.toString() !== user._id.toString());
-
-        console.log(`[Emergency] Emitting real-time alert to ${recipients.length} user account(s).`);
-
-        const io = getIO();
-
-        // Send real-time notification
-        recipients.forEach((recipient) => {
-            io.to(`user_${recipient._id}`).emit('EMERGENCY_ALERT', {
-                emergencyId: emergency._id,
-                type: 'EMERGENCY',
-                title: '🚨 Emergency Alert',
-                message: `${user.name} has triggered an emergency.`,
-
-                user: {
-                    id: user._id,
-                    name: user.name,
-                    email: user.email,
-                    phone: user.phone,
-                },
-
-                location: {
-                    latitude,
-                    longitude,
-                    address: emergency.location?.address || address,
-                },
-
-                timestamp: emergency.triggeredAt || emergency.createdAt,
-            });
-        });
+        // An SOS without GPS must still go out, so a missing location is not an error.
+        const position = await findSosPosition({ userId: user._id, latitude, longitude, locationAt });
+        const { emergency, location, delivery } = await raiseStandaloneSos({ user, position });
 
         return res.status(201).json({
             success: true,
@@ -209,6 +131,8 @@ export const triggerEmergency = async (req, res, next) => {
                 location: emergency.location,
                 triggeredAt: emergency.triggeredAt,
             },
+            locationSource: location.source,
+            delivery,
         });
     } catch (error) {
         console.error('[Emergency Trigger Error]', error);
@@ -252,6 +176,19 @@ export const resolveEmergency = async (req, res, next) => {
                 emergency.alertType = 'SILENT_DURESS';
                 emergency.severity = 'CRITICAL';
                 await emergency.save();
+            } else {
+                // The SOS itself never reached us, so this PIN is the only call for help.
+                // Not awaited: the reply must be as quick as for the real PIN.
+                User.findById(req.user._id)
+                    .populate('guardians.user', 'name email phone pushSubscription')
+                    .then(async (sender) =>
+                        raiseStandaloneSos({
+                            user: sender,
+                            position: await findSosPosition({ userId: sender._id }),
+                            isDuress: true,
+                        })
+                    )
+                    .catch((error) => console.error('[Duress SOS Error]', error));
             }
             emitToOthers(getIO(), req.user._id, 'EMERGENCY_DURESS_ESCALATED', {
                 emergencyId: emergency?._id || emergencyId,

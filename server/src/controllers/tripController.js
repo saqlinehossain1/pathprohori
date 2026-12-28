@@ -16,6 +16,12 @@ import { getReverseGeocodedAddress } from './emergencyController.js';
 import Notification from '../models/Notification.js';
 import { evaluateTripZones } from '../services/geofenceService.js';
 import { cancelPendingSafetyCheck } from '../services/emergencyEscalationService.js';
+import {
+  createDeliveryTracker,
+  describeSosPosition,
+  findSosPosition,
+  getGuardianContacts,
+} from '../services/sosService.js';
 import { fetchPlannedRoute } from '../services/routeMonitorService.js';
 import { checkAlarmPin, loadUserWithPins, INCORRECT_PIN_MESSAGE } from '../services/alarmPinService.js';
 import {
@@ -413,7 +419,21 @@ export const triggerPanic = async (req, res, next) => {
       return res.status(404).json({ message: 'Trip not found' });
     }
 
-    await escalateToEmergency(trip, { source: 'PANIC', io: req.app.get('io'), isDuress });
+    const position = await findSosPosition({
+      userId: trip.user,
+      trip,
+      latitude: req.body?.latitude ?? req.body?.lat,
+      longitude: req.body?.longitude ?? req.body?.lng,
+      locationAt: req.body?.locationAt,
+    });
+
+    await escalateToEmergency(trip, {
+      source: 'PANIC',
+      io: req.app.get('io'),
+      isDuress,
+      coords:
+        position.source === 'LIVE' ? { lat: position.latitude, lng: position.longitude } : undefined,
+    });
 
     // Ensure trip has an active 4-hour tracking token
     if (!trip.trackingToken) {
@@ -430,25 +450,9 @@ export const triggerPanic = async (req, res, next) => {
     const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
     const trackingUrl = `${clientUrl}/track/${trip.trackingToken}`;
 
-    const panicLat =
-      req.body?.latitude && typeof req.body.latitude === 'number'
-        ? req.body.latitude
-        : req.body?.lat && typeof req.body.lat === 'number'
-        ? req.body.lat
-        : trip.startCoords && typeof trip.startCoords.lat === 'number'
-        ? trip.startCoords.lat
-        : 23.7808875;
-
-    const panicLng =
-      req.body?.longitude && typeof req.body.longitude === 'number'
-        ? req.body.longitude
-        : req.body?.lng && typeof req.body.lng === 'number'
-        ? req.body.lng
-        : trip.startCoords && typeof trip.startCoords.lng === 'number'
-        ? trip.startCoords.lng
-        : 90.4068305;
-
-    const panicAddress = await getReverseGeocodedAddress(panicLat, panicLng);
+    const location = await describeSosPosition(position);
+    const contacts = getGuardianContacts(user);
+    const tracker = createDeliveryTracker(contacts.count);
 
     const emergencyTitle = isDuress
       ? `🚨 SILENT DURESS ALARM: ${commuterName}`
@@ -459,11 +463,7 @@ export const triggerPanic = async (req, res, next) => {
       user: user?._id || trip.user,
       trip: trip._id,
       trackingToken: trip.trackingToken,
-      location: {
-        latitude: panicLat,
-        longitude: panicLng,
-        address: panicAddress || `${panicLat.toFixed(4)}° N, ${panicLng.toFixed(4)}° E`,
-      },
+      location,
       status: 'ACTIVE',
       alertType: isDuress ? 'SILENT_DURESS' : 'PANIC',
       severity: isDuress ? 'CRITICAL' : 'HIGH',
@@ -471,52 +471,33 @@ export const triggerPanic = async (req, res, next) => {
     });
 
     // 2. Multi-Channel Channel A & B: Twilio SMS & Automated Voice Call (IVR)
-    if (user && Array.isArray(user.guardians)) {
-      const validGuardianPhones = user.guardians
-        .map((guardian) => guardian.phone || (guardian.user && guardian.user.phone))
-        .filter((phone) => typeof phone === 'string' && phone.replace(/\D/g, '').length >= 8);
-
-      const uniquePhones = [...new Set(validGuardianPhones)];
-
-      for (const phone of uniquePhones) {
+    if (user) {
+      for (const phone of contacts.phones) {
         // Channel A: Emergency SMS
-        sendEmergencySMS({
+        tracker.add('sms', sendEmergencySMS({
           toPhoneNumber: phone,
           userName: commuterName,
           alertType: isDuress ? 'SILENT_DURESS' : 'PANIC',
           activationTime: emergencyRecord.triggeredAt || new Date(),
-          location: {
-            latitude: panicLat,
-            longitude: panicLng,
-            address: panicAddress,
-          },
+          location,
           customMessage: `${vehicleInfo} -> ${trip.destination || 'Unspecified'} | Live: ${trackingUrl}`,
-        }).catch((e) => console.error('Twilio SMS error:', e));
+        }));
 
         // Channel B: Emergency Voice Call (IVR)
-        makeEmergencyCall({
+        tracker.add('call', makeEmergencyCall({
           guardianPhone: phone,
           userName: commuterName,
-          location: {
-            latitude: panicLat,
-            longitude: panicLng,
-            address: panicAddress,
-          },
-          emergencyMessage: isDuress
-            ? `Silent duress alarm activated by ${commuterName} in ${vehicleInfo}.`
-            : `Critical panic alarm activated by ${commuterName} in ${vehicleInfo}.`,
-        }).catch((e) => console.error('Twilio Voice Call error:', e));
+          location: location.source === 'NONE' ? {} : location,
+          emergencyMessage:
+            (isDuress
+              ? `Silent duress alarm activated by ${commuterName} in ${vehicleInfo}.`
+              : `Critical panic alarm activated by ${commuterName} in ${vehicleInfo}.`) +
+            (location.source === 'NONE' ? ' Their location is not available.' : ''),
+        }));
       }
     }
 
     // 3. Channel C: Automated Emergency Email to Linked Guardians, Operators & Admins
-    const guardianEmails =
-      user && Array.isArray(user.guardians)
-        ? user.guardians
-            .map((g) => g.email || (g.user && g.user.email))
-            .filter((e) => typeof e === 'string' && e.trim().length > 3)
-        : [];
-
     const operatorAndAdminUsers = await User.find({
       role: { $in: ['operator', 'admin'] },
       _id: { $ne: user?._id },
@@ -526,17 +507,12 @@ export const triggerPanic = async (req, res, next) => {
       .map((u) => u.email)
       .filter((e) => typeof e === 'string' && e.trim().length > 3);
 
-    const allRecipientEmails = [...new Set([...guardianEmails, ...staffEmails])];
-
-    if (allRecipientEmails.length > 0) {
+    // Guardians and staff get separate emails, so the count only covers guardians.
+    const sendPanicEmail = (toEmail) =>
       sendEmergencyEmail({
-        toEmail: allRecipientEmails,
+        toEmail,
         commuter: user,
-        location: {
-          latitude: panicLat,
-          longitude: panicLng,
-          address: panicAddress,
-        },
+        location,
         trip,
         emergencyId: emergencyRecord._id,
         trackingUrl,
@@ -545,7 +521,14 @@ export const triggerPanic = async (req, res, next) => {
           ? `🚨 SILENT DURESS ALERT: ${commuterName} activated silent duress mode in ${vehicleInfo}. Destination: ${trip.destination || 'Unspecified'}.`
           : `🚨 CRITICAL PANIC ALARM: ${commuterName} pressed the Emergency Panic button during their journey in ${vehicleInfo}. Destination: ${trip.destination || 'Unspecified'}.`,
         activationTime: emergencyRecord.triggeredAt || new Date(),
-      }).catch((e) => console.error('Emergency Email error:', e));
+      });
+
+    if (contacts.emails.length > 0) tracker.add('email', sendPanicEmail(contacts.emails));
+    const otherStaffEmails = staffEmails.filter(
+      (email) => !contacts.emails.includes(email.trim().toLowerCase())
+    );
+    if (otherStaffEmails.length > 0) {
+      sendPanicEmail(otherStaffEmails).catch((e) => console.error('Emergency Email error:', e));
     }
 
     // 4. Channel D: Web Push Notifications to Active Subscribers
@@ -556,7 +539,7 @@ export const triggerPanic = async (req, res, next) => {
 
     for (const pushUser of targetPushUsers) {
       if (pushUser.pushSubscription) {
-        sendPushNotification(pushUser.pushSubscription, {
+        const push = sendPushNotification(pushUser.pushSubscription, {
           title: emergencyTitle,
           body: `🚨 4h live emergency tracking stream! Vehicle: ${vehicleInfo} | Destination: ${trip.destination || 'Destination'}`,
           icon: '/logo.png',
@@ -564,7 +547,9 @@ export const triggerPanic = async (req, res, next) => {
           data: { url: `/track/${trip.trackingToken}` },
           tag: `emergency-alert-${Date.now()}`,
           renotify: true,
-        }).catch((e) => console.error('Push notification error:', e));
+        });
+        if (contacts.isGuardian(pushUser)) tracker.add('push', push);
+        else push.catch((e) => console.error('Push notification error:', e));
       }
     }
 
@@ -586,11 +571,7 @@ export const triggerPanic = async (req, res, next) => {
         destination: trip.destination,
         startCoords: trip.startCoords,
         destinationCoords: trip.destinationCoords,
-        location: {
-          latitude: panicLat,
-          longitude: panicLng,
-          address: panicAddress || `${trip.vehicleType} -> ${trip.destination}`,
-        },
+        location,
         status: trip.status,
         timestamp: new Date(),
       });
@@ -607,11 +588,7 @@ export const triggerPanic = async (req, res, next) => {
           phone: user?.phone,
           avatarUrl: user?.avatarUrl,
         },
-        location: {
-          latitude: panicLat,
-          longitude: panicLng,
-          address: panicAddress || `${trip.vehicleType} -> ${trip.destination}`,
-        },
+        location,
         timestamp: new Date().toISOString(),
         status: 'ACTIVE',
         severity: isDuress ? 'CRITICAL' : 'HIGH',
@@ -621,8 +598,10 @@ export const triggerPanic = async (req, res, next) => {
 
     res.json({
       message: 'CRITICAL EMERGENCY ALARM TRIGGERED',
-      trip,
-      status: trip.status,
+      trip: toOwnerTrip(trip),
+      status: ownerTripStatus(trip),
+      locationSource: location.source,
+      delivery: await tracker.result(),
       emergencyId: emergencyRecord._id,
       trackingToken: trip.trackingToken,
     });
@@ -1008,7 +987,7 @@ export const getTripByTrackingToken = async (req, res, next) => {
 
     const lastCoord = breadcrumbs.length > 0
       ? breadcrumbs[breadcrumbs.length - 1]
-      : (trip.startCoords || { lat: 23.7808875, lng: 90.4068305 });
+      : null;
 
     return res.json({
       valid: true,
@@ -1179,7 +1158,7 @@ export const reportDeadBattery = async (req, res, next) => {
           location: {
             latitude: lastKnownCoords?.lat,
             longitude: lastKnownCoords?.lng,
-            address: coordsStr ? `Last known GPS${coordsStr}` : 'Last known location',
+            address: coordsStr ? `Last known GPS${coordsStr}` : 'Location unavailable',
           },
           trip,
           trackingUrl: trip.trackingToken ? `${clientUrl}/track/${trip.trackingToken}` : `${clientUrl}/notifications`,

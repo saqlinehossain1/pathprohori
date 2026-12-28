@@ -47,6 +47,11 @@ export const GuardianEmergencyModal = () => {
   const { user } = useContext(AuthContext);
 
   const [livePos, setLivePos] = useState(null);
+
+  // A position from an earlier alert must not show up on this one.
+  useEffect(() => {
+    setLivePos(null);
+  }, [latestEmergencyAlert?.tripId]);
   const [roadRoutePoints, setRoadRoutePoints] = useState([]);
   const [activeTab, setActiveTab] = useState('map'); // 'map' | 'evidence'
 
@@ -56,7 +61,7 @@ export const GuardianEmergencyModal = () => {
     const handleHeartbeat = (data) => {
       if (
         data &&
-        data.tripId === latestEmergencyAlert.tripId &&
+        String(data.tripId) === String(latestEmergencyAlert.tripId) &&
         typeof data.latitude === 'number' &&
         typeof data.longitude === 'number' &&
         !isNaN(data.latitude) &&
@@ -65,8 +70,8 @@ export const GuardianEmergencyModal = () => {
         setLivePos({ lat: data.latitude, lng: data.longitude });
       }
     };
-    socket.on('HEARTBEAT_RECEIVED', handleHeartbeat);
-    return () => socket.off('HEARTBEAT_RECEIVED', handleHeartbeat);
+    socket.on('LOCATION_UPDATED', handleHeartbeat);
+    return () => socket.off('LOCATION_UPDATED', handleHeartbeat);
   }, [socket, latestEmergencyAlert]);
 
   // Validated coordinates
@@ -75,7 +80,7 @@ export const GuardianEmergencyModal = () => {
     const lng = latestEmergencyAlert?.startCoords?.lng;
     return typeof lat === 'number' && typeof lng === 'number' && !isNaN(lat) && !isNaN(lng)
       ? [lat, lng]
-      : [23.7808875, 90.4068305];
+      : null;
   }, [latestEmergencyAlert]);
 
   const destLatLng = useMemo(() => {
@@ -83,18 +88,23 @@ export const GuardianEmergencyModal = () => {
     const lng = latestEmergencyAlert?.destinationCoords?.lng;
     return typeof lat === 'number' && typeof lng === 'number' && !isNaN(lat) && !isNaN(lng)
       ? [lat, lng]
-      : [23.7925, 90.4167];
+      : null;
   }, [latestEmergencyAlert]);
 
   const commuterLatLng = useMemo(() => {
     if (livePos && typeof livePos.lat === 'number' && !isNaN(livePos.lat)) {
       return [livePos.lat, livePos.lng];
     }
-    return startLatLng;
-  }, [livePos, startLatLng]);
+    const { latitude, longitude } = latestEmergencyAlert?.location || {};
+    return Number.isFinite(latitude) && Number.isFinite(longitude) ? [latitude, longitude] : null;
+  }, [livePos, latestEmergencyAlert]);
+
+  const isLivePosition = Boolean(livePos) || latestEmergencyAlert?.location?.source === 'LIVE';
+  const mapCenter = commuterLatLng || startLatLng || destLatLng;
 
   // Fetch OSRM road-following route
   useEffect(() => {
+    if (!startLatLng || !destLatLng) return undefined;
     let isMounted = true;
     const fetchRoute = async () => {
       try {
@@ -116,7 +126,7 @@ export const GuardianEmergencyModal = () => {
     };
     fetchRoute();
     return () => { isMounted = false; };
-  }, [startLatLng[0], startLatLng[1], destLatLng[0], destLatLng[1]]);
+  }, [startLatLng, destLatLng]);
 
   const activePolyline = useMemo(() => {
     const raw = roadRoutePoints.length > 0 ? roadRoutePoints : [startLatLng, commuterLatLng, destLatLng];
@@ -126,8 +136,8 @@ export const GuardianEmergencyModal = () => {
   }, [roadRoutePoints, startLatLng, commuterLatLng, destLatLng]);
 
   const mapBounds = useMemo(() => {
-    return activePolyline.length > 0 ? activePolyline : [startLatLng, destLatLng];
-  }, [activePolyline, startLatLng, destLatLng]);
+    return activePolyline;
+  }, [activePolyline]);
 
   // Lazy icon creation (must be inside component)
   const startIcon = useMemo(() => L.divIcon({
@@ -249,9 +259,10 @@ export const GuardianEmergencyModal = () => {
         {activeTab === 'map' && (
           <div className="px-5 pb-4">
             <div className="h-56 rounded-2xl overflow-hidden border border-slate-200 relative">
+              {mapCenter ? (
               <MapContainer
                 key={latestEmergencyAlert?.tripId || 'sos-map'}
-                center={commuterLatLng}
+                center={mapCenter}
                 zoom={13}
                 scrollWheelZoom={false}
                 className="w-full h-full"
@@ -270,28 +281,45 @@ export const GuardianEmergencyModal = () => {
                   </>
                 )}
 
+                {startLatLng && (
                 <Marker position={startLatLng} icon={startIcon}>
                   <Popup><span className="text-xs font-bold text-emerald-700">Start Location</span></Popup>
                 </Marker>
+                )}
 
+                {destLatLng && (
                 <Marker position={destLatLng} icon={destIcon}>
                   <Popup><span className="text-xs font-bold text-rose-700">Destination: {destination}</span></Popup>
                 </Marker>
+                )}
 
+                {commuterLatLng && (
                 <Marker position={commuterLatLng} icon={commuterIcon} zIndexOffset={1000}>
                   <Popup>
                     <div className="p-1 text-center">
                       <p className="text-xs font-black text-rose-600">🚨 {commuterName}</p>
-                      <p className="text-[10px] text-slate-500 font-mono">Live GPS</p>
+                      <p className="text-[10px] text-slate-500 font-mono">{isLivePosition ? 'Live GPS' : 'Last known position'}</p>
                     </div>
                   </Popup>
                 </Marker>
+                )}
               </MapContainer>
+              ) : (
+                <div className="w-full h-full flex items-center justify-center p-4 text-center text-xs font-bold text-slate-600">
+                  Location not available yet. Call the commuter.
+                </div>
+              )}
 
               {/* Live Route Badge — bottom left */}
               <div className="absolute bottom-3 left-3 z-[400] bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/10 text-[10px] font-extrabold text-white flex items-center gap-1.5 shadow-md font-display">
                 <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-                <span>Tracking Commuter Live Route</span>
+                <span>
+                  {isLivePosition
+                    ? 'Showing live position'
+                    : commuterLatLng
+                    ? 'Showing last known position'
+                    : 'Position not available'}
+                </span>
               </div>
             </div>
           </div>

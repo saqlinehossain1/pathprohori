@@ -165,8 +165,9 @@ export const NotificationProvider = ({ children }) => {
           avatarUrl: data.avatarUrl,
         },
         location: {
-          latitude: data.location?.latitude ?? data.location?.lat ?? data.startCoords?.lat ?? 23.7808875,
-          longitude: data.location?.longitude ?? data.location?.lng ?? data.startCoords?.lng ?? 90.4068305,
+          latitude: data.location?.latitude ?? data.location?.lat,
+          longitude: data.location?.longitude ?? data.location?.lng,
+          source: data.location?.source,
           address: data.location?.address || `${data.vehicleType || 'Vehicle'} (${data.numberPlate || ''}) -> Dest: ${data.destination || 'In Transit'}`,
         },
         timestamp: data.timestamp || new Date().toISOString(),

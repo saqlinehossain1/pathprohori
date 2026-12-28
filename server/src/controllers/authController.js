@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { User } from '../models/User.js';
 import { Trip } from '../models/Trip.js';
 import Notification from '../models/Notification.js';
+import { parseCoords } from '../services/sosService.js';
 import { pinsWouldClash } from '../services/alarmPinService.js';
 import { hasOpenDuressAlert, toOwnerTrip, visibleActiveTripFilter } from '../services/duressViewService.js';
 
@@ -303,8 +304,9 @@ export const updateUserSafetyStatus = async (req, res, next) => {
     const io = req.app.get('io');
 
     if (safetyStatus === 'UNSAFE') {
+      const sentCoords = parseCoords(latitude, longitude);
       const title = `⚠️ Commuter Feeling Unsafe: ${user.name}`;
-      const message = `${user.name} reported feeling unsafe. Please check out on them immediately with their location.`;
+      const message = `${user.name} reported feeling unsafe. Please check on them immediately.`;
 
       // Deduplicate: reuse an existing unresolved FEELING_UNSAFE warning for the same recipient + sender
       const sevenDaysLater = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
@@ -328,11 +330,9 @@ export const updateUserSafetyStatus = async (req, res, next) => {
                 destination: activeTrip?.destination || 'N/A',
                 isRead: false,
                 expiresAt: sevenDaysLater,
-                location: {
-                  latitude: latitude || user.safetyStatusLocation?.latitude || 23.7808,
-                  longitude: longitude || user.safetyStatusLocation?.longitude || 90.4068,
-                  address: address || user.safetyStatusLocation?.address || 'Commuter current location',
-                },
+                location: sentCoords
+                  ? { ...sentCoords, address: address || 'Commuter current location' }
+                  : { address: 'Location unavailable' },
               },
             },
             { upsert: true, new: true, setDefaultsOnInsert: true }

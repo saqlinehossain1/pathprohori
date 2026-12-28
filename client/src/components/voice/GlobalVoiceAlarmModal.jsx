@@ -1,6 +1,7 @@
 import React, { useContext, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { VoiceContext } from '../../context/VoiceContext';
+import { describeSos } from '../../utils/sosStatus';
 import { ShieldAlert, CheckCircle2, Siren, Mic, KeyRound, Loader2, Lock, Radio, AlertTriangle } from 'lucide-react';
 
 export const GlobalVoiceAlarmModal = () => {
@@ -12,6 +13,9 @@ export const GlobalVoiceAlarmModal = () => {
     emergencyActive,
     deactivateAlarm,
     deactivatingAlarm,
+    sosStatus,
+    sosResult,
+    retrySos,
   } = useContext(VoiceContext);
 
   const [pinInput, setPinInput] = useState('');
@@ -28,7 +32,7 @@ export const GlobalVoiceAlarmModal = () => {
       await deactivateAlarm(pinInput);
       setPinInput('');
     } catch (err) {
-      setPinError(err?.response?.data?.message || 'Incorrect PIN. Try again.');
+      setPinError(err?.response?.data?.message || 'Could not reach the server, so the alarm is still on. Try again.');
       setPinInput('');
     }
   };
@@ -106,7 +110,7 @@ export const GlobalVoiceAlarmModal = () => {
               Emergency Alarm Dispatching
             </h3>
             <p className="text-xs text-slate-300 font-medium leading-relaxed max-w-xs mx-auto">
-              Live GPS telemetry, emergency siren, and SMS alerts will broadcast to your guardians when the timer hits zero.
+              When the timer ends, we will try to reach your guardians by SMS, phone call and email with your location.
             </p>
           </div>
 
@@ -142,6 +146,7 @@ export const GlobalVoiceAlarmModal = () => {
 
   // 2. Emergency Active Standalone Deactivation Modal
   if (emergencyActive) {
+    const sos = describeSos(sosStatus, sosResult);
     return createPortal(
       <div className="fixed inset-0 z-[10000] bg-slate-950/90 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-200">
         <div className="max-w-md w-full bg-slate-900 border-2 border-rose-600/60 rounded-3xl p-6 sm:p-7 text-center space-y-5 shadow-[0_0_80px_rgba(225,29,72,0.35)] text-white animate-in zoom-in-95 duration-300 relative overflow-hidden">
@@ -151,17 +156,41 @@ export const GlobalVoiceAlarmModal = () => {
           {/* Top Status Header */}
           <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-rose-500/20 border border-rose-500/40 rounded-full text-xs font-black text-rose-300 uppercase tracking-widest font-display shadow-xs animate-pulse">
             <Radio className="w-4 h-4 text-rose-400 animate-spin" />
-            <span>🚨 Emergency SOS Broadcast Active</span>
+            <span>{sos.badge}</span>
           </div>
 
           <div className="space-y-1">
             <h3 className="text-xl font-black text-white font-display">
-              Live Distress Signal Dispatched
+              {sos.title}
             </h3>
-            <p className="text-xs text-slate-300 font-medium leading-relaxed max-w-xs mx-auto">
-              Your guardians have been notified with your GPS coordinates. Enter your 4-digit PIN to disarm.
-            </p>
+            <div role="status" className="space-y-1">
+              {sos.lines.map((line) => (
+                <p key={line} className="text-xs text-slate-300 font-medium leading-relaxed max-w-xs mx-auto">
+                  {line}
+                </p>
+              ))}
+            </div>
           </div>
+
+          {sos.urgent && (
+            <div className="space-y-2.5">
+              {sosStatus === 'FAILED' && (
+                <button
+                  type="button"
+                  onClick={retrySos}
+                  className="w-full py-3.5 bg-rose-600 hover:bg-rose-500 text-white font-black rounded-2xl text-xs transition-all active:scale-95 cursor-pointer font-display uppercase tracking-wider"
+                >
+                  Try sending again
+                </button>
+              )}
+              <a
+                href="tel:999"
+                className="block w-full py-3.5 bg-slate-800 hover:bg-slate-700 text-white font-black rounded-2xl text-xs transition-all active:scale-95 font-display uppercase tracking-wider border border-slate-600"
+              >
+                Call 999
+              </a>
+            </div>
+          )}
 
           {/* PIN Input Form */}
           <form onSubmit={handleDeactivate} className="space-y-4">

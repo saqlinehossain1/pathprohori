@@ -388,8 +388,8 @@ export const OngoingJourneyMap = ({
   useEffect(() => {
     if (!trip || !trip._id) return;
 
-    // Send immediate initial ping with starting coords to trigger instant proximity checks
-    const initialCoords = currentPosRef.current || (defaultStart?.lat && defaultStart?.lng ? defaultStart : null);
+    // Only a real GPS fix is ever sent: guardians see these points as the live position.
+    const initialCoords = currentPosRef.current;
     if (initialCoords) {
       tripApi.sendHeartbeat(trip._id, {
         latitude: initialCoords.lat,
@@ -399,7 +399,7 @@ export const OngoingJourneyMap = ({
     }
 
     const interval = setInterval(async () => {
-      const coords = currentPosRef.current || (defaultStart?.lat && defaultStart?.lng ? defaultStart : null);
+      const coords = currentPosRef.current;
       const timestamp = new Date().toISOString();
 
       if (isOfflineRef.current) {

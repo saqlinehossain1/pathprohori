@@ -501,7 +501,9 @@ export const Notifications = () => {
                     >
                       <MapPin className={`w-3.5 h-3.5 shrink-0 ${isSilentDuress ? 'text-rose-400' : 'text-rose-600'}`} />
                       <div className={`min-w-0 flex-1 font-semibold truncate ${isSilentDuress ? 'text-white [&_span]:text-white' : 'text-slate-800'}`}>
-                        {hasCoords ? (
+                        {notif.location?.source === 'LAST_KNOWN' ? (
+                          <span title={notif.location.address}>{notif.location.address}</span>
+                        ) : hasCoords ? (
                           <LocationName lat={lat} lng={lng} address={notif.location?.address} />
                         ) : (
                           <span className="text-slate-400 font-normal">Location unavailable</span>

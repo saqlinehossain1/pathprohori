@@ -1,7 +1,7 @@
 import React, { useContext, useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useNotifications } from '../../context/NotificationContext';
-import { useTrip } from '../../hooks/useTrip';
+import { useVoice } from '../../hooks/useVoice';
 import { AuthContext } from '../../context/AuthContext';
 import API from '../../api/axiosConfig';
 import {
@@ -24,7 +24,7 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 export const MobileBottomNav = () => {
   const { unreadCount } = useNotifications();
-  const { activeTrip, triggerPanic } = useTrip();
+  const { sendSosNow } = useVoice();
   const { user, setUser } = useContext(AuthContext);
   const navigate = useNavigate();
   const location = useLocation();
@@ -77,6 +77,10 @@ export const MobileBottomNav = () => {
 
   const dispatchSafetyStatus = async (nextStatus) => {
     setSosLoading(true);
+    // The SOS goes first and on its own: it must not depend on the status update below.
+    // Its screen shows whether it was sent.
+    if (nextStatus === 'UNSAFE') sendSosNow();
+
     let coords = null;
     if (nextStatus === 'UNSAFE' && 'geolocation' in navigator) {
       try {
@@ -103,10 +107,6 @@ export const MobileBottomNav = () => {
           safetyStatus: nextStatus,
           safetyStatusLocation: data.safetyStatusLocation || prev?.safetyStatusLocation,
         }));
-      }
-
-      if (nextStatus === 'UNSAFE' && activeTrip) {
-        await triggerPanic(false);
       }
 
       navigate('/');

@@ -14,9 +14,9 @@ const notificationSchema = new mongoose.Schema({
         driverDetails: { type: String, default: 'N/A' }
     },
     location: {
-        latitude: { type: Number, default: 23.773315 },
-        longitude: { type: Number, default: 90.424371 },
-        address: { type: String, default: 'Live Coordinates Attached' }
+        latitude: { type: Number },
+        longitude: { type: Number },
+        address: { type: String, default: 'Location unavailable' }
     },
     startingLocation: { type: String, default: 'N/A' },
     destination: { type: String, default: 'N/A' },

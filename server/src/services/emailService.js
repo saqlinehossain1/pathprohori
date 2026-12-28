@@ -153,7 +153,7 @@ export const sendEmergencyEmail = async ({
     const coordinatesSection = hasCoordinates
       ? `
         <div style="margin-bottom: 20px; background-color: #fef2f2; border: 1px solid #fecaca; border-radius: 12px; padding: 14px 18px;">
-          <span style="font-size: 11px; font-weight: 800; text-transform: uppercase; color: #991b1b; letter-spacing: 0.5px; display: block; margin-bottom: 6px;">Exact GPS Telemetry Coordinates</span>
+          <span style="font-size: 11px; font-weight: 800; text-transform: uppercase; color: #991b1b; letter-spacing: 0.5px; display: block; margin-bottom: 6px;">${location.source === 'LAST_KNOWN' ? 'Last Known Coordinates (not live)' : 'Exact GPS Telemetry Coordinates'}</span>
           <p style="margin: 0 0 10px; font-size: 15px; font-weight: 800; font-family: monospace; color: #b91c1c;">
             📍 ${lat.toFixed(6)}° N, ${lng.toFixed(6)}° E
           </p>

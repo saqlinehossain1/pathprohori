@@ -34,7 +34,7 @@ export const tripApi = {
   },
 
   triggerPanic: async (tripId, isDuress = false, coords = {}) => {
-    const { data } = await API.post(`/trips/${tripId}/trigger-panic`, { isDuress, ...coords });
+    const { data } = await API.post(`/trips/${tripId}/trigger-panic`, { isDuress, ...coords }, { timeout: 30000 });
     return data;
   },
 

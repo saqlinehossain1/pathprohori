@@ -53,7 +53,7 @@ export const PersonalSafetyStatusCard = () => {
           }));
         }
         if (data.safetyStatus === 'UNSAFE') {
-          setStatusMessage(data.message || 'Distress signal active. Guardians notified.');
+          setStatusMessage(data.message || 'You are marked as unsafe. Your guardians can see this in the app.');
         } else {
           setStatusMessage('Status confirmed SAFE.');
         }
@@ -105,7 +105,7 @@ export const PersonalSafetyStatusCard = () => {
       }
 
       if (nextStatus === 'UNSAFE') {
-        setStatusMessage('Emergency contacts notified. Your live GPS coordinates have been broadcast to your guardians.');
+        setStatusMessage('You are marked as unsafe. Your guardians can see this in the app.');
       } else {
         setStatusMessage('You are marked SAFE. Guardians have received your all-clear check-in.');
       }
@@ -143,7 +143,7 @@ export const PersonalSafetyStatusCard = () => {
               </span>
               <span className="inline-flex items-center gap-1 text-[10px] text-rose-700 font-bold px-2 py-0.5 bg-white/90 rounded-full border border-rose-200/80">
                 <Radio className="w-3 h-3 animate-pulse" />
-                Guardians Notified
+                Shown in the app
               </span>
             </div>
 
@@ -152,7 +152,7 @@ export const PersonalSafetyStatusCard = () => {
             </h3>
 
             <p className="text-xs text-slate-600 font-medium leading-relaxed">
-              Your guardians have been alerted with your live GPS coordinates. Tap below once you reach safety.
+              Your guardians can see this in the app. Tap below once you reach safety.
             </p>
           </div>
         </div>

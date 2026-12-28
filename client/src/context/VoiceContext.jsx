@@ -5,6 +5,7 @@ import authApi from '../api/authApi';
 import { tripApi } from '../api/tripApi';
 import { triggerEmergency as triggerStandaloneEmergency, resolveEmergency as resolveStandaloneEmergency } from '../services/emergencyService';
 import { captureEvidenceBurst } from '../services/evidenceLockerService';
+import { getSosCoords } from '../utils/sosLocation';
 
 // A forgotten voice test must not leave the real voice SOS paused.
 const PRACTICE_TIMEOUT_MS = 60000;
@@ -55,18 +56,26 @@ const playEmergencySirenSound = () => {
   }
 };
 
-// Helper: best-effort GPS coordinates
-const getBestEffortCoords = async () => {
-  return new Promise((resolve) => {
-    if (typeof window === 'undefined' || !navigator.geolocation) {
-      return resolve({ latitude: 23.7808875, longitude: 90.4068305 });
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
-      () => resolve({ latitude: 23.7808875, longitude: 90.4068305 }),
-      { enableHighAccuracy: true, timeout: 5000, maximumAge: 10000 }
-    );
-  });
+const MAX_SOS_ATTEMPTS = 3;
+const ACTIVE_SOS_KEY = 'pathprohori_active_sos';
+const ACTIVE_SOS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+// Remembers an SOS sent without a trip, so reloading the page brings back the PIN screen.
+const saveActiveSos = (value) => {
+  try {
+    if (value) localStorage.setItem(ACTIVE_SOS_KEY, JSON.stringify(value));
+    else localStorage.removeItem(ACTIVE_SOS_KEY);
+  } catch {}
+};
+
+const loadActiveSos = (userId) => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ACTIVE_SOS_KEY));
+    const isCurrent = Date.now() - saved.startedAt < ACTIVE_SOS_MAX_AGE_MS;
+    return isCurrent && String(saved.userId) === String(userId) ? saved : null;
+  } catch {
+    return null;
+  }
 };
 
 export const VoiceProvider = ({ children }) => {
@@ -89,6 +98,9 @@ export const VoiceProvider = ({ children }) => {
   // Voice test: hears the phrase but can never raise an alarm.
   const [practiceActive, setPracticeActive] = useState(false);
   const [practiceMatched, setPracticeMatched] = useState(false);
+  // What really happened to the SOS: null, 'SENDING', 'SENT' or 'FAILED'
+  const [sosStatus, setSosStatus] = useState(null);
+  const [sosResult, setSosResult] = useState(null);
   const [savingPhrase, setSavingPhrase] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
 
@@ -125,6 +137,9 @@ export const VoiceProvider = ({ children }) => {
   const rollingSpeechRef = useRef({ text: '', updatedAt: 0 });
   const practiceRef = useRef(false);
   const practiceTimeoutRef = useRef(null);
+  // The SOS started on this phone: { standalone, sent, stopRetrying }
+  const sosRef = useRef(null);
+  const sosDispatchRef = useRef(null);
 
   const clearPractice = useCallback(() => {
     practiceRef.current = false;
@@ -156,7 +171,12 @@ export const VoiceProvider = ({ children }) => {
       setEmergencyActive(true);
       emergencyActiveRef.current = true;
     } else if (!activeTrip || activeTrip.status === 'ACTIVE' || activeTrip.status === 'COMPLETED') {
+      // A trip refresh must not hide an SOS that is unsent or has nothing to do with a trip.
+      if (sosRef.current && (sosRef.current.standalone || !sosRef.current.sent)) return;
       if (emergencyActiveRef.current) {
+        sosRef.current = null;
+        setSosStatus(null);
+        setSosResult(null);
         setEmergencyActive(false);
         emergencyActiveRef.current = false;
       }
@@ -234,8 +254,67 @@ export const VoiceProvider = ({ children }) => {
     setIsListening(false);
   }, []);
 
-  // Execute actual emergency alarm dispatch (after 10s countdown or manual skip)
-  const executeEmergencyAlarm = useCallback(async (isDuress = false) => {
+  // Sends the SOS, trying again by itself when the network or server fails.
+  const dispatchSos = useCallback((isDuress = false) => {
+    if (sosDispatchRef.current) return sosDispatchRef.current;
+    const sos = sosRef.current;
+    if (!sos) return Promise.resolve();
+    sos.stopRetrying = false;
+    setSosStatus('SENDING');
+
+    const sendOnce = async (coords) => {
+      const currentTrip = activeTripRef.current;
+      if (currentTrip?._id && currentTrip.status !== 'COMPLETED') {
+        sos.standalone = false;
+        const res = await tripApi.triggerPanic(currentTrip._id, isDuress, coords);
+        sos.sent = true;
+        if (setActiveTrip) setActiveTrip(res.trip || res);
+        return { ...res, emergencyId: res.emergencyId || res.emergency?._id };
+      }
+      sos.standalone = true;
+      const res = await triggerStandaloneEmergency(coords.latitude, coords.longitude, coords.locationAt);
+      const emergencyId = res?.emergency?.id || res?.emergency?._id;
+      sos.sent = true;
+      saveActiveSos({ userId: userRef.current?._id, emergencyId, startedAt: Date.now() });
+      return { ...res, emergencyId };
+    };
+
+    const run = async () => {
+      const coords = await getSosCoords();
+      for (let attempt = 0; attempt < MAX_SOS_ATTEMPTS && !sos.stopRetrying; attempt += 1) {
+        if (attempt > 0) {
+          await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+          if (sos.stopRetrying) break;
+        }
+        try {
+          const res = await sendOnce(coords);
+          setSosResult({ delivery: res.delivery, locationSource: res.locationSource });
+          setSosStatus('SENT');
+          if (res.emergencyId) {
+            setActiveEmergencyId(res.emergencyId);
+            captureEvidenceBurst(res.emergencyId).catch((err) =>
+              console.warn('[Evidence Locker Error]', err)
+            );
+          }
+          return;
+        } catch (err) {
+          console.error('Failed to send SOS:', err);
+          // The server understood and refused: sending the same thing again will not help.
+          if (err.response && err.response.status < 500) break;
+        }
+      }
+      setSosStatus('FAILED');
+    };
+
+    const dispatch = run().finally(() => {
+      if (sosDispatchRef.current === dispatch) sosDispatchRef.current = null;
+    });
+    sosDispatchRef.current = dispatch;
+    return dispatch;
+  }, [setActiveTrip]);
+
+  // Execute actual emergency alarm dispatch (after a countdown or manual skip)
+  const executeEmergencyAlarm = useCallback(async (isDuress = false, { siren = true } = {}) => {
     if (countdownIntervalRef.current) {
       clearInterval(countdownIntervalRef.current);
       countdownIntervalRef.current = null;
@@ -243,49 +322,46 @@ export const VoiceProvider = ({ children }) => {
 
     setAlarmTimerActive(false);
     alarmTimerActiveRef.current = false;
+    if (sosRef.current) return;
+
+    sosRef.current = { standalone: !activeTripRef.current?._id, sent: false, stopRetrying: false };
+    setSosResult(null);
     setEmergencyActive(true);
     emergencyActiveRef.current = true;
 
     // Play full urgent siren
-    playEmergencySirenSound();
+    if (siren) playEmergencySirenSound();
 
-    try {
-      const coords = await getBestEffortCoords();
-      const currentTrip = activeTripRef.current;
+    await dispatchSos(isDuress);
+  }, [dispatchSos]);
 
-      if (currentTrip && currentTrip._id && currentTrip.status !== 'COMPLETED') {
-        console.warn('🚨 Dispatched Emergency for Active Trip:', currentTrip._id);
-        const res = await tripApi.triggerPanic(currentTrip._id, isDuress, {
-          lat: coords.latitude,
-          lng: coords.longitude,
-        });
+  const retrySos = useCallback(() => {
+    if (sosRef.current && !sosRef.current.sent) dispatchSos(false);
+  }, [dispatchSos]);
 
-        if (setActiveTrip) {
-          setActiveTrip(res.trip || res);
-        }
+  // The phone SOS button has its own countdown and, as before, no siren.
+  const sendSosNow = useCallback(() => {
+    stopListening();
+    return executeEmergencyAlarm(false, { siren: false });
+  }, [executeEmergencyAlarm, stopListening]);
 
-        const emergencyId = res.emergencyId || res.emergency?._id || res.trip?.emergencyId;
-        if (emergencyId) {
-          setActiveEmergencyId(emergencyId);
-          captureEvidenceBurst(emergencyId).catch((err) =>
-            console.warn('[Evidence Locker Error]', err)
-          );
-        }
-      } else {
-        console.warn('🚨 Dispatched Standalone Emergency SOS Alert at:', coords);
-        const res = await triggerStandaloneEmergency(coords.latitude, coords.longitude);
-        const emergencyId = res?.emergency?.id || res?.emergency?._id;
-        if (emergencyId) {
-          setActiveEmergencyId(emergencyId);
-          captureEvidenceBurst(emergencyId).catch((err) =>
-            console.warn('[Evidence Locker Error]', err)
-          );
-        }
-      }
-    } catch (err) {
-      console.error('Failed to execute emergency broadcast:', err);
-    }
-  }, [setActiveTrip]);
+  // Send as soon as the connection is back.
+  useEffect(() => {
+    window.addEventListener('online', retrySos);
+    return () => window.removeEventListener('online', retrySos);
+  }, [retrySos]);
+
+  // Bring the PIN screen back after a reload.
+  useEffect(() => {
+    if (!user?._id || sosRef.current) return;
+    const saved = loadActiveSos(user._id);
+    if (!saved) return;
+    sosRef.current = { standalone: true, sent: true, stopRetrying: false };
+    setActiveEmergencyId(saved.emergencyId || null);
+    setSosStatus('SENT');
+    setEmergencyActive(true);
+    emergencyActiveRef.current = true;
+  }, [user?._id]);
 
   // Cancel False Alarm during 10s Grace Period
   const cancelAlarmTimer = useCallback(() => {
@@ -374,8 +450,12 @@ export const VoiceProvider = ({ children }) => {
   const deactivateAlarm = useCallback(async (pin) => {
     setDeactivatingAlarm(true);
     try {
+      // Let a send in progress finish first, or it could start an alert after the PIN.
+      if (sosRef.current) sosRef.current.stopRetrying = true;
+      if (sosDispatchRef.current) await sosDispatchRef.current;
+
       const currentTrip = activeTripRef.current;
-      if (currentTrip && currentTrip._id) {
+      if (currentTrip && currentTrip._id && !(sosRef.current?.standalone && sosRef.current.sent)) {
         const res = await tripApi.deactivateAlarm(currentTrip._id, { pinCode: pin, pin });
         if (setActiveTrip) {
           setActiveTrip((prev) =>
@@ -386,6 +466,10 @@ export const VoiceProvider = ({ children }) => {
         await resolveStandaloneEmergency(activeEmergencyId, pin);
       }
 
+      sosRef.current = null;
+      saveActiveSos(null);
+      setSosStatus(null);
+      setSosResult(null);
       setEmergencyActive(false);
       emergencyActiveRef.current = false;
       setActiveEmergencyId(null);
@@ -400,11 +484,13 @@ export const VoiceProvider = ({ children }) => {
       }
     } catch (err) {
       console.error('Failed to deactivate alarm:', err);
+      // A wrong PIN must not stop an SOS that has not gone out yet.
+      retrySos();
       throw err;
     } finally {
       setDeactivatingAlarm(false);
     }
-  }, [activeEmergencyId, setActiveTrip]);
+  }, [activeEmergencyId, retrySos, setActiveTrip]);
 
   // Start Speech Recognition (stable, zero-jitter lifecycle)
   const startListening = useCallback(() => {
@@ -730,6 +816,10 @@ export const VoiceProvider = ({ children }) => {
         saveSettings,
         startListening,
         stopListening,
+        sosStatus,
+        sosResult,
+        sendSosNow,
+        retrySos,
         practiceActive,
         practiceMatched,
         startPractice,

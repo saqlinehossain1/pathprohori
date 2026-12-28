@@ -20,11 +20,17 @@ const emergencySchema = new mongoose.Schema(
         location: {
             latitude: {
                 type: Number,
-                required: true,
             },
             longitude: {
                 type: Number,
-                required: true,
+            },
+            // LAST_KNOWN: recordedAt says how old it is. NONE: no coordinates at all.
+            source: {
+                type: String,
+                enum: ['LIVE', 'LAST_KNOWN', 'NONE'],
+            },
+            recordedAt: {
+                type: Date,
             },
             address: {
                 type: String,

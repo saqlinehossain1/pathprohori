@@ -168,7 +168,8 @@ export const sendEmergencySMS = async (targetOrOptions, legacyMessageBody = '') 
   const cleanDigits = targetNumber.replace(/\D/g, '');
   console.log(`📱 [SIMULATED SMS] To: ${targetNumber} | From: ${fromPhone} | Message:\n"${messageBody}"`);
   console.log(`💬 [DIRECT WHATSAPP LINK] https://wa.me/${cleanDigits}?text=${encodeURIComponent(messageBody)}`);
-  return true;
+  // Nothing was sent, so callers must not count it as delivered.
+  return false;
 };
 
 /**
@@ -317,7 +318,7 @@ export const makeEmergencyCall = async (
   // Developer simulation / fallback log
   console.log(`📞 [SIMULATED VOICE CALL] To: ${targetNumber} | From: ${fromPhone} | User: "${userName}"`);
   console.log(`🔊 [SPOKEN TWIML XML]:\n${twimlVoiceMessage}`);
-  return true;
+  return false;
 };
 
 // Backwards compatibility alias
