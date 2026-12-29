@@ -1,176 +1,94 @@
 <div align="center">
-  <img src="client/public/logo.png" alt="PATHPROHORI Logo" width="140" />
-  <h1>PATHPROHORI</h1>
-  <p><strong>A Hyperlocal Crime Mapping & Commuter Transit Security Ecosystem</strong></p>
-  <p><em>BRAC University • CSE471: System Analysis and Design • Group 4 (Summer 2026)</em></p>
+  <img src="client/public/logo.png" alt="Path Prohori logo" width="120" />
+  <h1>Path Prohori</h1>
+  <p><strong>A safety companion for daily rides in Bangladesh</strong></p>
+  <p>
+    <a href="https://pathprohori.netlify.app">Open the app</a> ·
+    <a href="docs/user-guide.md">User guide</a> ·
+    <a href="docs/architecture.md">Architecture</a> ·
+    <a href="docs/api.md">API reference</a>
+  </p>
 </div>
 
----
+Path Prohori watches over people who travel by CNG, rickshaw, bus or car. A commuter logs a ride, and the guardians they chose can follow it on a live map. If the ride leaves its route, stops for long or loses its signal, the platform reacts by itself. In an emergency it sends the alarm by SMS, phone call, email, push notification and inside the app.
 
-## 📌 Project Overview
+It is a web app made for phones, with a Node.js server and a MongoDB database. It began as a course project for CSE471 (System Analysis and Design) at BRAC University, Group 4, Summer 2026.
 
-**PATHPROHORI** is a specialized digital safety ecosystem built to protect commuters, with a particular focus on enhancing transit safety during daily travel in Bangladesh. The platform combines a community-driven hazard reporting map with active transit monitoring and an instant emergency response system. 
+> Path Prohori is not an emergency service and does not contact the police by itself. In immediate danger, call **999**.
 
-If a traveler encounters a threat, loses internet connection, or faces an emergency, the system coordinates immediate multi-channel alerts to connect the user with their family, guardians, and safety operators instantly.
+## What it does
 
----
+| When | What the platform offers |
+|---|---|
+| Before a ride | A map and list of dangers reported nearby, danger reports with photos, and vehicle details saved before getting in |
+| During a ride | A live map for guardians, an "Are you OK?" check, and warnings for a lost signal or an almost empty battery |
+| In an emergency | An SOS warning, a full Panic alarm, a voice alarm, and photos and sound recorded for the people who help |
+| Any time | A safety assistant, guardian requests, and PDF reports for operators and admins |
 
-## 👥 Project Team (Group No. 4 - Lab Section 1)
+[FEATURES.md](FEATURES.md) describes each feature with its exact rules.
 
-| SL | Student ID | Name |
-| :-: | :--- | :--- |
-| 1 | **23101243** | **Md Saqline Hossain** |
-| 2 | **23101017** | **Badrunnaher Pantho** |
-| 3 | **22201850** | **Mehedi Hasan Shovon** |
-| 4 | **22201680** | **Jamshedul Alam Khan Hridoy** |
+## Quick start
 
----
+You need Node.js 20 or newer, npm, and a MongoDB database. The project is developed on Node.js 24.
 
-## 🛠️ Tech Stack & Dependencies
-
-- **Frontend**: React.js (Vite PWA), TailwindCSS, Leaflet.js & OpenStreetMap (OSM), Lucide Icons, Socket.io Client, Axios.
-- **Backend**: Node.js, Express.js, Socket.io (WebSockets for live streaming), `node-cron` (automated task scheduler), `jsonwebtoken`, `bcryptjs`, Cloudinary SDK (image upload & management).
-- **Database & ORM**: MongoDB Atlas & Mongoose (with `2dsphere` geospatial indexing for location coordinates).
-- **Media Storage**: Cloudinary Cloud Storage API for incident photo evidence and user profile avatars.
-- **Architecture**: Decoupled Client-Server MERN Architecture with root workspace concurrent execution.
-
----
-
-## 🚀 Common Functional Requirements (Common Workflows)
-
-### 1. 🔐 MERN Authentication System
-- Secure user registration and login endpoints for **Commuters**, **Guardians**, **Safety Operators**, and **Admins**.
-- Passwords are encrypted on the backend using `bcryptjs`.
-- Stateless user sessions are securely managed via JSON Web Tokens (`JWT`) stored on the client side.
-
-### 2. 📡 Signal Loss Heartbeat Tracker
-- The backend server runs a background monitoring routine via Socket.io connection manager ([heartbeatService.js](server/src/services/heartbeatService.js)).
-- Active commuters send heartbeat pings every 15 seconds.
-- If a client's internet data connection drops or fails to send a ping for **more than 2 minutes (120 seconds)** mid-journey, the system automatically triggers a `SIGNAL_LOST` alert to guardians and operators.
-
-### 3. 🧹 48-Hour Privacy Data Eraser
-- A `node-cron` scheduler ([privacyCron.js](server/src/services/privacyCron.js)) runs daily at midnight (`0 0 * * *`).
-- Queries the MongoDB database to permanently purge all precise historical latitude/longitude coordinate logs for safe completed trips older than 48 hours, ensuring user privacy compliance.
-
----
-
-## 📱 Core Application Modules
-
-### Module 1: Hazard Mapping & Community Verification
-- **Map-Based Incident Submission**: Drop interactive pins on Leaflet map with hazard descriptions.
-- **Live Localized Danger Feed**: Auto-reads phone GPS to display threats reported within 5 to 20 km.
-- **Community Verification (Upvote System)**: Reports receiving 10+ citizen upvotes gain a "Community Verified" badge.
-- **Public Discussion Threads**: Live update boards for nearby commuters to comment traffic and safety updates.
-
-### Module 2: Active Transit Monitoring & Panic Controls
-- **Street-Hailed Transport Logger**: Save vehicle plate number (CNG/Rickshaw) before starting trips.
-- **One-Tap Instant Panic Button**: Emergency button putting the app into critical alert mode instantly.
-- **Voice-Activated Hands-Free Trigger**: Local microphone listener for user's secret emergency phrase (*e.g., "Lavender Moonlight"*).
-- **Dual-PIN Silent Duress Deactivation**: "Fake PIN" interface that secretly upgrades alert priority to max level while appearing to disarm on-screen.
-- **Route Deviation & Unexpected Stop Detection**: Compares live GPS against the trip's planned route; an off-route or stationary commuter first gets an in-app "I'm Safe" check, then guardians are alerted only if they don't respond in time.
-
-### Module 3: Guardian Broadcasting & Emergency Operations
-- **Self-Destructing Tracking Links**: Live map streaming links for guardians expiring after 4 hours or trip completion.
-- **Low-Bandwidth Evidence Locker**: Silent background capture of compressed photos/audio during panic states.
-- **Dead-Battery Emergency Blast**: Automatic coordinate broadcast when battery drops to 5% before shutdown.
-- **Admin Law-Enforcement PDF Export**: One-click structured PDF crime report generator for police dispatch.
-
----
-
-## 📁 Repository Structure
-
-```
-pathprohori/
-├── client/                     # React Vite PWA Frontend
-│   ├── public/
-│   │   └── logo.png            # Official transparent shield logo emblem
-│   ├── src/
-│   │   ├── components/         # Header, Sidebar, Footer, ProtectedRoute
-│   │   ├── context/            # AuthContext, SocketContext
-│   │   ├── pages/              # Login, Register, Dashboard, LogJourney, LiveDangerFeed, IncidentDiscussion, VoiceSettings
-│   │   ├── services/           # Axios API client
-│   │   ├── App.jsx             # Main Router wrapper
-│   │   └── main.jsx
-│   ├── tailwind.config.js      # Figma color palette tokens (#6B4355 plum)
-│   ├── vite.config.js
-│   └── package.json
-├── server/                     # Node.js Express & Socket.io Backend
-│   ├── src/
-│   │   ├── config/             # MongoDB Mongoose Atlas connection
-│   │   ├── middleware/         # Auth JWT verification & role authorization
-│   │   ├── models/             # User, Trip, LocationLog, Incident schemas
-│   │   ├── routes/             # Auth, Trip, Incident endpoints + auto-seeding
-│   │   ├── services/           # Signal Loss Heartbeat monitor & 48-Hour Privacy Eraser
-│   │   └── server.js           # Server entry point
-│   ├── .env.example
-│   └── package.json
-├── package.json                # Root launcher for running client & server concurrently
-└── README.md
+```bash
+git clone https://github.com/saqlinehossain1/pathprohori.git
+cd pathprohori
+npm install
+npm run install:all
 ```
 
----
+Copy `server/.env.example` to `server/.env` and fill in at least `MONGO_URI` and `JWT_SECRET`. The server does not start without them. Then run:
 
-## 🔑 Demo Login Credentials
+```bash
+npm run dev
+```
 
-You can test the application using the pre-seeded team and test user accounts:
+| Part | Address |
+|---|---|
+| App | http://localhost:5173 |
+| Server | http://localhost:5000 |
+| Server check | http://localhost:5000/api/health |
 
-| Name / Role | Email | Password | Assigned Role |
-| :--- | :--- | :--- | :--- |
-| **Md Saqline Hossain** | `saqline.hossain@g.bracu.ac.bd` | `Saqline2026!` | `commuter` |
-| **Badrunnaher Pantho** | `badrunnaher.pantho@g.bracu.ac.bd` | `Pantho2026!` | `guardian` |
-| **Mehedi Hasan Shovon** | `mehedi.hasan.shovon@g.bracu.ac.bd` | `Shovon2026!` | `operator` |
-| **Jamshedul Alam Khan Hridoy** | `jamshedul.alam@g.bracu.ac.bd` | `Hridoy2026!` | `admin` |
-| **Demo Commuter** | `commuter@pathprohori.com` | `pass1234` | `commuter` |
-| **Demo Guardian** | `guardian@pathprohori.com` | `pass1234` | `guardian` |
+Use a database and message accounts made for development. With real Twilio or email settings, an alarm on your own computer reaches real people. [Setup and deployment](docs/deployment.md) explains every setting.
 
----
+## Trying the app
 
-## ⚡ Getting Started (Local Setup)
+The sign-in page has two demo buttons, **Commuter** and **Guardian**. These accounts are shared by everyone, so do not store anything private in them and do not send alarms from them. Operator and admin accounts are not public, because they can see every open alarm.
 
-### Prerequisites
-- [Node.js](https://nodejs.org/) (v18+ recommended)
-- [MongoDB Atlas](https://www.mongodb.com/cloud/atlas) account / Connection URI
+## Documentation
 
-### Installation & Run Steps
+| Document | For | Contents |
+|---|---|---|
+| [User guide](docs/user-guide.md) | Commuters, guardians, operators | How to set up and use the app |
+| [Features](FEATURES.md) | Everyone | Each feature and its exact rules |
+| [Architecture](docs/architecture.md) | Developers | Parts of the system, folders and main flows |
+| [Alarms](docs/alarms.md) | Developers, operators | What starts an alarm, who gets it and how it ends |
+| [Data model](docs/data-model.md) | Developers | Collections, states and how long data is kept |
+| [API reference](docs/api.md) | Developers | All HTTP routes and live events |
+| [Security and privacy](docs/security.md) | Developers, reviewers | Sign-in, access rules, limits and data use |
+| [Setup and deployment](docs/deployment.md) | Maintainers | Settings, publishing and maintenance scripts |
+| [Development](docs/development.md) | Developers | Tests, conventions and known limits |
+| [Design rules](DESIGN.md) | Designers, developers | Colours, type, layout and motion |
 
-1. **Clone the Repository**:
-   ```bash
-   git clone https://github.com/saqlinehossain1/pathprohori.git
-   cd pathprohori
-   ```
+## Technology
 
-2. **Install Root, Client & Server Dependencies**:
-   ```bash
-   npm run install:all
-   ```
+| Part | Built with |
+|---|---|
+| App | React 18, Vite 5, Tailwind CSS 3, React Router 6, Leaflet with OpenStreetMap, Axios, Socket.IO client, jsPDF |
+| Server | Node.js, Express 4, Socket.IO, Mongoose 8, node-cron, JSON Web Tokens, bcrypt |
+| Services | MongoDB Atlas, Cloudinary, Twilio, Resend, Web Push, Groq |
+| Hosting | Netlify for the app, Render for the server |
 
-3. **Configure Environment Variables**:
-   Create a `.env` file inside `server/` (refer to `server/.env.example`):
-   ```env
-   PORT=5000
-   MONGO_URI=mongodb+srv://<username>:<password>@cluster0.lgfmhge.mongodb.net/pathprohori?retryWrites=true&w=majority
-   JWT_SECRET=your_jwt_secret_key_here
-   CLIENT_URL=http://localhost:5173
-   CLOUD_NAME=your_cloudinary_cloud_name
-   CLOUDINARY_API_KEY=your_cloudinary_api_key
-   CLOUDINARY_API_SECRET=your_cloudinary_api_secret
-   GROQ_API_KEY=your_groq_api_key
-   GROQ_MODEL=openai/gpt-oss-20b
-   ```
+## Team
 
-   For Render, add `GROQ_API_KEY` as a secret environment variable and optionally set
-   `GROQ_MODEL` to choose a supported Groq model. Remove the old `GEMINI_API_KEY` and
-   `GEMINI_MODEL` variables, then redeploy the backend.
+| Name | Student ID | Role |
+|---|---|---|
+| [Md Saqline Hossain](https://github.com/saqlinehossain1) | 23101243 | Lead Developer |
+| [Badrunnaher Pantho](https://github.com/badrunnaher-pantho) | 23101017 | Concept and UI/UX Designer |
+| [Mehedi Hasan Shovon](https://github.com/Shovon8054) | 22201850 | Emergency Features Developer |
+| [Jamshedul Alam Khan Hridoy](https://github.com/JAMSHED6) | 22201680 | Ride Safety Developer |
 
-4. **Launch Application (Server + Client Concurrently)**:
-   From the project root directory:
-   ```bash
-   npm run dev
-   ```
-   - **Frontend App**: `http://localhost:5173`
-   - **Backend API**: `http://localhost:5000`
+## Licence
 
----
-
-## 📄 License
-This project is developed as part of the **CSE471: System Analysis and Design** course curriculum at **BRAC University**.
+This project was developed for the CSE471 course at BRAC University. The repository has no open-source licence, so ask the team before you reuse the code.
