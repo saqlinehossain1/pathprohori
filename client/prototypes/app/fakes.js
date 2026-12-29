@@ -1,5 +1,5 @@
 // Preview only. Must be the first import: it takes away every way to reach the real server before the app loads,
-// and stands in for the phone parts that Claude's browser blocks (location, microphone).
+// and stands in for the phone parts that the preview browser blocks (location, microphone).
 export const params = new URLSearchParams(location.search);
 export const state = params.get('s') || 'idle';
 

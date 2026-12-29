@@ -19,7 +19,6 @@ yarn-error.log*
 
 # Local tool settings
 .netlify/
-.claude/
 
 # OS & IDE files
 .DS_Store
