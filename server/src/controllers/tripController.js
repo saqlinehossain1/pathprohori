@@ -1,16 +1,19 @@
-import crypto from 'crypto';
 import { Trip } from '../models/Trip.js';
+import { ownPicture } from '../services/pictureService.js';
 import { LocationLog } from '../models/LocationLog.js';
 import { User } from '../models/User.js';
 import { Emergency } from '../models/Emergency.js';
-import cloudinary from '../config/cloudinary.js';
 import { getIO } from '../socket.js';
-import { sendPushNotification } from '../services/pushService.js';
+import { pushToPerson } from '../services/pushService.js';
 import {
   sendEmergencySMS,
-  buildEmergencySMSBody,
   makeEmergencyCall,
 } from '../services/twilioService.js';
+import { broadcastAlarm, showAlarm } from '../services/emergencyBroadcaster.js';
+import { extendLiveLink, isLinkOpen, isLinkOver, openLivePage } from '../services/liveLinkService.js';
+import { endAllAlarms, turnAlarmsSilent } from '../services/alarmEndService.js';
+import { SIGNAL_LOSS_TIMEOUT_MS, signalIsBack } from '../services/heartbeatService.js';
+import { getPushWords } from '../services/alarmWords.js';
 import { sendEmergencyEmail } from '../services/emailService.js';
 import { getReverseGeocodedAddress } from './emergencyController.js';
 import Notification from '../models/Notification.js';
@@ -21,12 +24,16 @@ import {
   describeSosPosition,
   findSosPosition,
   getGuardianContacts,
+  raiseStandaloneSos,
 } from '../services/sosService.js';
+import { emitToCircle, emitToTrackingPages, emitToWatchers, findPushWatchers } from '../services/alertAudience.js';
 import { fetchPlannedRoute } from '../services/routeMonitorService.js';
-import { checkAlarmPin, loadUserWithPins, INCORRECT_PIN_MESSAGE } from '../services/alarmPinService.js';
+import { enterPin, hasOwnPin, loadUserWithPins, NO_PIN_REPLY } from '../services/alarmPinService.js';
 import {
-  emitToOthers,
   ownerTripStatus,
+  publicTrackingMode,
+  publicTripStatus,
+  restoreTripAfterEmergency,
   toOwnerTrip,
   visibleActiveTripFilter,
   visibleHistoryFilter,
@@ -39,7 +46,11 @@ const escalateToEmergency = async (trip, { source, io, batteryLevel, coords, isD
   // A bigger emergency supersedes any pending safety check for this trip.
   cancelPendingSafetyCheck(trip, 'ESCALATED', `superseded by ${source || 'an emergency'} escalation`);
 
+  const wasAlarm = ['EMERGENCY', 'DURESS'].includes(trip.status);
   trip.status = isDuress ? 'DURESS' : 'EMERGENCY';
+  // A dying battery does not turn a person's own alarm into a battery alarm. A duress alarm is stored as a panic.
+  if (source !== 'BATTERY_CRITICAL') trip.emergencySource = 'PANIC';
+  else if (!wasAlarm) trip.emergencySource = source;
   if (batteryLevel !== undefined) trip.batteryLevel = batteryLevel;
   await trip.save();
 
@@ -69,9 +80,49 @@ const escalateToEmergency = async (trip, { source, io, batteryLevel, coords, isD
       batteryLevel: trip.batteryLevel,
     };
     // The commuter's own phone must not learn about a duress escalation.
-    if (isDuress) emitToOthers(io, trip.user, 'TRIP_STATUS_UPDATED', update);
-    else io.emit('TRIP_STATUS_UPDATED', update);
+    if (isDuress) {
+      emitToWatchers(io, trip.user, 'TRIP_STATUS_UPDATED', update);
+      if (!wasAlarm) emitToTrackingPages(io, trip._id, 'TRIP_STATUS_UPDATED', update);
+    } else emitToCircle(io, trip.user, 'TRIP_STATUS_UPDATED', update);
   }
+};
+
+const RIDE_KEPT_MS = 48 * 60 * 60 * 1000;
+
+/** Closes rides that were never ended. One in alarm is not closed: it needs the PIN. */
+const closeOldRides = async (userId) => {
+  const now = new Date();
+  const old = await Trip.find({ user: userId, status: { $in: ['ACTIVE', 'SIGNAL_LOST'] } }).select('_id');
+  const ids = old.map(({ _id }) => _id);
+  if (ids.length) {
+    await Trip.updateMany(
+      { _id: { $in: ids }, status: { $in: ['ACTIVE', 'SIGNAL_LOST'] } },
+      {
+        $set: {
+          status: 'COMPLETED',
+          completedAt: now,
+          expiresAt: new Date(now.getTime() + RIDE_KEPT_MS),
+          trackingActive: false,
+          safetyCheck: { active: false },
+        },
+      }
+    );
+    await Notification.updateMany(
+      { tripId: { $in: ids }, notificationType: 'SIGNAL_LOST', resolvedAt: { $exists: false } },
+      { $set: { resolvedAt: now, isRead: true } }
+    );
+  }
+  // After a duress PIN the phone shows such a ride as running, so it must close there in the same way.
+  await Trip.updateMany(
+    { user: userId, status: 'DURESS', duressView: { $ne: 'COMPLETED' } },
+    { $set: { duressView: 'COMPLETED', completedAt: now } }
+  );
+};
+
+/** Looks the road up after the ride has started. Without a road only the check for leaving it is missing. */
+const addPlannedRoute = async (tripId, startCoords, destinationCoords) => {
+  const plannedRoute = await fetchPlannedRoute(startCoords, destinationCoords);
+  if (plannedRoute.length) await Trip.updateOne({ _id: tripId }, { $set: { plannedRoute } });
 };
 
 // @desc    Log a new journey (Commuter)
@@ -92,10 +143,15 @@ export const createTrip = async (req, res, next) => {
       destinationCoords,
     } = req.body;
 
-    const trackingToken = crypto.randomBytes(20).toString('hex');
-    const trackingExpiresAt = new Date(Date.now() + 4 * 60 * 60 * 1000); // 4 hours valid
+    // Without a PIN nobody could end an alarm on this ride. An SOS never needs one.
+    if (!hasOwnPin(await loadUserWithPins(req.user._id))) return res.status(409).json(NO_PIN_REPLY);
 
-    const trip = await Trip.create({
+    if (await Trip.exists({ user: req.user._id, status: 'EMERGENCY' })) {
+      return res.status(409).json({ code: 'ALARM_OPEN', message: 'Your alarm is still on. End it with your PIN, then start a ride.' });
+    }
+    await closeOldRides(req.user._id);
+
+    const trip = new Trip({
       user: req.user._id,
       vehicleType,
       numberPlate,
@@ -105,15 +161,14 @@ export const createTrip = async (req, res, next) => {
       destination,
       driverDescription,
       journeyNotes,
-      photoUrl,
+      photoUrl: ownPicture(req.user._id, photoUrl),
       startCoords,
       destinationCoords,
-      trackingToken,
-      trackingExpiresAt,
-      trackingActive: true,
       status: 'ACTIVE',
       lastHeartbeatAt: new Date(),
     });
+    openLivePage(trip);
+    await trip.save();
 
     if (startCoords?.lat && startCoords?.lng) {
       try {
@@ -123,19 +178,14 @@ export const createTrip = async (req, res, next) => {
       }
     }
 
-    // Route Deviation & Unexpected Stop Detection: best-effort planned-route snapshot.
-    // A failed/empty OSRM lookup just leaves plannedRoute empty - deviation checks skip
-    // trips with no planned route rather than blocking trip creation on it.
-    if (startCoords?.lat && startCoords?.lng && destinationCoords?.lat && destinationCoords?.lng) {
-      try {
-        trip.plannedRoute = await fetchPlannedRoute(startCoords, destinationCoords);
-        await trip.save();
-      } catch (routeErr) {
-        console.warn('[createTrip] Planned route snapshot failed:', routeErr.message);
-      }
-    }
-
     res.status(201).json(trip);
+
+    // After the reply: the ride never waits for the route service.
+    if (startCoords?.lat && startCoords?.lng && destinationCoords?.lat && destinationCoords?.lng) {
+      addPlannedRoute(trip._id, startCoords, destinationCoords).catch((error) =>
+        console.warn('[createTrip] No planned route:', error.message)
+      );
+    }
   } catch (error) {
     next(error);
   }
@@ -151,11 +201,8 @@ export const getActiveTrip = async (req, res, next) => {
       const now = new Date();
       // Auto-complete stale trips older than 24 hours so users never get permanently stuck
       const isStale = (now.getTime() - new Date(activeTrip.createdAt).getTime()) > 24 * 60 * 60 * 1000;
-      if (isStale) {
-        activeTrip.status = 'COMPLETED';
-        activeTrip.completedAt = now;
-        activeTrip.trackingActive = false;
-        await activeTrip.save();
+      if (isStale && ownerTripStatus(activeTrip) !== 'EMERGENCY') {
+        await closeOldRides(req.user._id);
         return res.json(null);
       }
     }
@@ -199,7 +246,7 @@ export const updateSafetyStatus = async (req, res, next) => {
     await trip.save();
 
     if (changed && safetyStatus === 'UNSAFE') {
-      const user = await User.findById(req.user._id).select('name guardians').populate('guardians.user', 'name email phone pushSubscription');
+      const user = await User.findById(req.user._id).select('name phone guardians').populate('guardians.user', 'name email phone pushSubscription');
       const guardianRecipients = (user?.guardians || []).map((guardian) => guardian.user?._id).filter(Boolean);
       const operatorRecipients = await User.find({
         role: { $in: ['operator', 'admin'] },
@@ -219,7 +266,7 @@ export const updateSafetyStatus = async (req, res, next) => {
         destination: trip.destination,
         location: hasCoordinates ? { latitude, longitude } : undefined,
       };
-      await Promise.all(recipients.map((recipientId) => Notification.create({
+      const saved = await Promise.all(recipients.map((recipientId) => Notification.create({
         ...notificationPayload,
         recipientId,
         senderId: req.user._id,
@@ -231,11 +278,14 @@ export const updateSafetyStatus = async (req, res, next) => {
           ...notificationPayload,
           notificationType: 'MANUAL_UNSAFE',
           senderId: req.user._id,
+          commuterPhone: user?.phone,
           audience: 'GUARDIANS_AND_OPERATORS',
           safetyStatus,
           timestamp: new Date(),
         };
-        recipients.forEach((recipientId) => io.to(`user_${recipientId}`).emit('SAFETY_WARNING', alert));
+        saved.forEach(({ _id, recipientId }) =>
+          io.to(`user_${recipientId}`).emit('SAFETY_WARNING', { ...alert, notificationId: _id })
+        );
       }
     }
 
@@ -265,9 +315,8 @@ export const sendHeartbeat = async (req, res, next) => {
     }
 
     trip.lastHeartbeatAt = new Date();
-    if (trip.status === 'SIGNAL_LOST') {
-      trip.status = 'ACTIVE'; // Restored connection
-    }
+    extendLiveLink(trip);
+    await signalIsBack(trip, req.app.get('io'));
 
     if (batteryLevel !== undefined) trip.batteryLevel = batteryLevel;
     if (networkStrength !== undefined) trip.networkStrength = networkStrength;
@@ -294,19 +343,22 @@ export const sendHeartbeat = async (req, res, next) => {
 
       await evaluateTripZones(trip, { lat: latitude, lng: longitude }, req.app.get('io'));
 
-      // Real-time broadcast to public guardian tracking room & global listeners
+      // Real-time update to the public tracking room
       const io = req.app.get('io');
       if (io) {
-        io.to(`track_${trip._id}`).emit('TRACKING_LOCATION_UPDATE', {
-          coords: { lat: latitude, lng: longitude },
-          batteryLevel: batteryLevel ?? trip.batteryLevel,
-          status: trip.status,
-          safetyStatus: trip.safetyStatus,
-          trackingMode: trip.status === 'EMERGENCY' || trip.status === 'DURESS' ? 'EMERGENCY' : trip.safetyStatus === 'UNSAFE' ? 'UNSAFE' : 'NORMAL',
-          updatedAt: new Date(),
-        });
+        if (isLinkOpen(trip)) {
+          io.to(`track_${trip._id}`).emit('TRACKING_LOCATION_UPDATE', {
+            coords: { lat: latitude, lng: longitude },
+            batteryLevel: batteryLevel ?? trip.batteryLevel,
+            status: publicTripStatus(trip),
+            safetyStatus: trip.safetyStatus,
+            trackingMode: publicTrackingMode(trip),
+            updatedAt: new Date(),
+          });
+        }
 
-        io.emit('LOCATION_UPDATED', {
+        // For guardians and operators watching an alert.
+        emitToWatchers(io, trip.user, 'LOCATION_UPDATED', {
           tripId: trip._id,
           trackingToken: trip.trackingToken,
           latitude,
@@ -314,7 +366,7 @@ export const sendHeartbeat = async (req, res, next) => {
           batteryLevel: batteryLevel ?? trip.batteryLevel,
           networkStrength: networkStrength ?? trip.networkStrength,
           timestamp: new Date(),
-        });
+        }, { useCache: true });
       }
     }
 
@@ -340,8 +392,24 @@ export const completeTrip = async (req, res, next) => {
       return res.status(404).json({ message: 'Trip not found' });
     }
 
+    if (String(trip.user) !== String(req.user._id)) {
+      return res.status(403).json({ message: 'Not authorized for this trip.' });
+    }
+
+    const sendCompletedReply = () => res.json({ message: 'Trip completed safely', trip: toOwnerTrip(trip) });
+    if (ownerTripStatus(trip) === 'COMPLETED') return sendCompletedReply();
+
+    // An open alarm needs the PIN. After a duress PIN the phone shows a calm trip, so asking for one would give it away.
+    const hasOpenAlarm =
+      trip.status === 'EMERGENCY' ||
+      (trip.status !== 'DURESS' && (await Emergency.exists({ trip: trip._id, status: 'ACTIVE' })));
+    if (hasOpenAlarm) {
+      req.body = { ...req.body, finishJourney: true };
+      return deactivateAlarm(req, res, next);
+    }
+
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + 48 * 60 * 60 * 1000);
+    const expiresAt = new Date(now.getTime() + RIDE_KEPT_MS);
 
     // Don't let a pending Route Deviation / Unexpected Stop safety check outlive the trip.
     cancelPendingSafetyCheck(trip, 'TRIP_COMPLETED', 'trip completed');
@@ -352,8 +420,15 @@ export const completeTrip = async (req, res, next) => {
       trip.duressView = 'COMPLETED';
       trip.completedAt = now;
       await trip.save();
-      return res.json({ message: 'Trip completed safely', trip: toOwnerTrip(trip) });
+      return sendCompletedReply();
     }
+
+    // An alarm that came in this very moment wins: look again, and it asks for the PIN.
+    const { matchedCount } = await Trip.updateOne(
+      { _id: trip._id, status: { $in: ['ACTIVE', 'SIGNAL_LOST'] } },
+      { $set: { status: 'COMPLETED' } }
+    );
+    if (!matchedCount) return completeTrip(req, res, next);
 
     trip.status = 'COMPLETED';
     trip.safetyStatus = 'SAFE';
@@ -369,41 +444,22 @@ export const completeTrip = async (req, res, next) => {
       { isSafeTripCompleted: true }
     );
 
-    // 1. Mark all active emergencies for this trip as RESOLVED
-    const activeEmergencies = await Emergency.find({ trip: trip._id, status: 'ACTIVE' });
-    await Emergency.updateMany(
-      { trip: trip._id, status: 'ACTIVE' },
-      { status: 'RESOLVED', resolvedAt: now }
-    );
-
-    // 2. Mark all related notifications as RESOLVED
+    // Only this trip's warnings. An SOS sent without a trip stays open.
     await Notification.updateMany(
-      {
-        $or: [{ tripId: trip._id }, { senderId: trip.user }],
-        resolvedAt: { $exists: false },
-      },
+      { tripId: trip._id, resolvedAt: { $exists: false } },
       { $set: { resolvedAt: now, isRead: true } }
     );
 
     const io = req.app.get('io');
     if (io) {
-      if (activeEmergencies.length > 0) {
-        io.emit('EMERGENCY_RESOLVED', {
-          emergencyIds: activeEmergencies.map((e) => e._id),
-          tripId: trip._id,
-          userId: trip.user,
-          resolvedAt: now.toISOString(),
-          message: 'Journey completed safely. Emergency alert resolved.',
-        });
-      }
-      io.emit('TRIP_STATUS_UPDATED', {
+      emitToCircle(io, trip.user, 'TRIP_STATUS_UPDATED', {
         tripId: trip._id,
         status: 'COMPLETED',
         completedAt: trip.completedAt,
       });
     }
 
-    res.json({ message: 'Trip completed safely', trip });
+    return sendCompletedReply();
   } catch (error) {
     next(error);
   }
@@ -419,6 +475,10 @@ export const triggerPanic = async (req, res, next) => {
       return res.status(404).json({ message: 'Trip not found' });
     }
 
+    if (String(trip.user) !== String(req.user._id)) {
+      return res.status(403).json({ message: 'Not authorized for this trip.' });
+    }
+
     const position = await findSosPosition({
       userId: trip.user,
       trip,
@@ -426,6 +486,20 @@ export const triggerPanic = async (req, res, next) => {
       longitude: req.body?.longitude ?? req.body?.lng,
       locationAt: req.body?.locationAt,
     });
+
+    // A finished ride is not opened again. The alarm goes out as an SOS without a ride.
+    if (ownerTripStatus(trip) === 'COMPLETED') {
+      const sender = await User.findById(req.user._id).populate('guardians.user', 'name email phone pushSubscription');
+      const { emergency, location, delivery } = await raiseStandaloneSos({ user: sender, position, isDuress: Boolean(isDuress) });
+      return res.json({
+        message: 'CRITICAL EMERGENCY ALARM TRIGGERED',
+        trip: null,
+        withoutRide: true,
+        locationSource: location.source,
+        delivery,
+        emergencyId: emergency._id,
+      });
+    }
 
     await escalateToEmergency(trip, {
       source: 'PANIC',
@@ -435,18 +509,12 @@ export const triggerPanic = async (req, res, next) => {
         position.source === 'LIVE' ? { lat: position.latitude, lng: position.longitude } : undefined,
     });
 
-    // Ensure trip has an active 4-hour tracking token
-    if (!trip.trackingToken) {
-      trip.trackingToken = crypto.randomBytes(20).toString('hex');
-    }
-    trip.trackingExpiresAt = new Date(Date.now() + 4 * 60 * 60 * 1000);
-    trip.trackingActive = true;
+    openLivePage(trip);
     await trip.save();
 
     // Fetch user and linked guardians
     const user = trip.user ? await User.findById(trip.user).populate('guardians.user') : null;
     const commuterName = user?.name || 'Commuter';
-    const vehicleInfo = `${trip.vehicleType || 'Vehicle'} (${trip.numberPlate || 'No Plate'})`;
     const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
     const trackingUrl = `${clientUrl}/track/${trip.trackingToken}`;
 
@@ -471,30 +539,11 @@ export const triggerPanic = async (req, res, next) => {
     });
 
     // 2. Multi-Channel Channel A & B: Twilio SMS & Automated Voice Call (IVR)
-    if (user) {
-      for (const phone of contacts.phones) {
-        // Channel A: Emergency SMS
-        tracker.add('sms', sendEmergencySMS({
-          toPhoneNumber: phone,
-          userName: commuterName,
-          alertType: isDuress ? 'SILENT_DURESS' : 'PANIC',
-          activationTime: emergencyRecord.triggeredAt || new Date(),
-          location,
-          customMessage: `${vehicleInfo} -> ${trip.destination || 'Unspecified'} | Live: ${trackingUrl}`,
-        }));
-
-        // Channel B: Emergency Voice Call (IVR)
-        tracker.add('call', makeEmergencyCall({
-          guardianPhone: phone,
-          userName: commuterName,
-          location: location.source === 'NONE' ? {} : location,
-          emergencyMessage:
-            (isDuress
-              ? `Silent duress alarm activated by ${commuterName} in ${vehicleInfo}.`
-              : `Critical panic alarm activated by ${commuterName} in ${vehicleInfo}.`) +
-            (location.source === 'NONE' ? ' Their location is not available.' : ''),
-        }));
-      }
+    const alarm = { alertType: isDuress ? 'SILENT_DURESS' : 'PANIC', activationTime: emergencyRecord.triggeredAt, location, trip, trackingUrl };
+    for (const phone of contacts.phones) {
+      const message = { ...alarm, userName: user.name, userPhone: user.phone };
+      tracker.add('sms', sendEmergencySMS({ ...message, toPhoneNumber: phone }));
+      tracker.add('call', makeEmergencyCall({ ...message, guardianPhone: phone }));
     }
 
     // 3. Channel C: Automated Emergency Email to Linked Guardians, Operators & Admins
@@ -508,20 +557,7 @@ export const triggerPanic = async (req, res, next) => {
       .filter((e) => typeof e === 'string' && e.trim().length > 3);
 
     // Guardians and staff get separate emails, so the count only covers guardians.
-    const sendPanicEmail = (toEmail) =>
-      sendEmergencyEmail({
-        toEmail,
-        commuter: user,
-        location,
-        trip,
-        emergencyId: emergencyRecord._id,
-        trackingUrl,
-        alertType: isDuress ? 'SILENT_DURESS' : 'PANIC',
-        emergencyMessage: isDuress
-          ? `🚨 SILENT DURESS ALERT: ${commuterName} activated silent duress mode in ${vehicleInfo}. Destination: ${trip.destination || 'Unspecified'}.`
-          : `🚨 CRITICAL PANIC ALARM: ${commuterName} pressed the Emergency Panic button during their journey in ${vehicleInfo}. Destination: ${trip.destination || 'Unspecified'}.`,
-        activationTime: emergencyRecord.triggeredAt || new Date(),
-      });
+    const sendPanicEmail = (toEmail) => sendEmergencyEmail({ ...alarm, toEmail, commuter: user });
 
     if (contacts.emails.length > 0) tracker.add('email', sendPanicEmail(contacts.emails));
     const otherStaffEmails = staffEmails.filter(
@@ -532,31 +568,25 @@ export const triggerPanic = async (req, res, next) => {
     }
 
     // 4. Channel D: Web Push Notifications to Active Subscribers
-    const targetPushUsers = await User.find({
-      _id: { $ne: user?._id },
-      'pushSubscription.endpoint': { $exists: true, $ne: null, $ne: '' },
-    });
+    const targetPushUsers = await findPushWatchers(trip.user);
 
     for (const pushUser of targetPushUsers) {
-      if (pushUser.pushSubscription) {
-        const push = sendPushNotification(pushUser.pushSubscription, {
-          title: emergencyTitle,
-          body: `🚨 4h live emergency tracking stream! Vehicle: ${vehicleInfo} | Destination: ${trip.destination || 'Destination'}`,
-          icon: '/logo.png',
-          url: `/track/${trip.trackingToken}`,
-          data: { url: `/track/${trip.trackingToken}` },
-          tag: `emergency-alert-${Date.now()}`,
-          renotify: true,
-        });
-        if (contacts.isGuardian(pushUser)) tracker.add('push', push);
-        else push.catch((e) => console.error('Push notification error:', e));
-      }
+      const push = pushToPerson(pushUser, {
+        ...getPushWords(alarm.alertType, commuterName, location.address),
+        icon: '/logo.png',
+        url: `/track/${trip.trackingToken}`,
+        data: { url: `/track/${trip.trackingToken}` },
+        tag: `emergency-alert-${Date.now()}`,
+        renotify: true,
+      });
+      if (contacts.isGuardian(pushUser)) tracker.add('push', push);
+      else push.catch((e) => console.error('Push notification error:', e));
     }
 
     // 5. Channel E: Real-Time Socket.io Emergency Broadcast
     const io = req.app.get('io');
     if (io) {
-      io.emit('EMERGENCY_ALERT_BROADCAST', {
+      emitToWatchers(io, trip.user, 'EMERGENCY_ALERT_BROADCAST', {
         emergencyId: emergencyRecord._id,
         tripId: trip._id,
         trackingToken: trip.trackingToken,
@@ -576,7 +606,7 @@ export const triggerPanic = async (req, res, next) => {
         timestamp: new Date(),
       });
 
-      io.emit('EMERGENCY_ALERT', {
+      emitToWatchers(io, trip.user, 'EMERGENCY_ALERT', {
         emergencyId: emergencyRecord._id,
         type: 'EMERGENCY',
         title: emergencyTitle,
@@ -610,135 +640,6 @@ export const triggerPanic = async (req, res, next) => {
   }
 };
 
-// @desc    Cancel false alarm & resume active trip
-// @route   PUT /api/trips/:id/cancel-panic
-export const cancelPanic = async (req, res, next) => {
-  try {
-    const { pinCode, pin } = req.body;
-    const pinToVerify = String(pinCode || pin || '').trim();
-
-    const trip = await Trip.findById(req.params.id);
-    if (!trip) {
-      return res.status(404).json({ message: 'Trip not found' });
-    }
-
-    if (String(trip.user) !== String(req.user._id)) {
-      return res.status(403).json({ message: 'Not authorized for this trip.' });
-    }
-
-    const user = await loadUserWithPins(req.user._id);
-    const pinResult = await checkAlarmPin(user, pinToVerify);
-    if (!pinResult) {
-      return res.status(400).json({ message: INCORRECT_PIN_MESSAGE });
-    }
-
-    const io = req.app.get('io');
-
-    if (pinResult === 'DURESS') {
-      trip.status = 'DURESS';
-      trip.duressView = 'ACTIVE';
-      trip.duressTriggeredAt = new Date();
-      await trip.save();
-
-      const activeEmergencies = await Emergency.find({
-        trip: trip._id,
-        status: 'ACTIVE',
-      });
-
-      for (const emg of activeEmergencies) {
-        emg.alertType = 'SILENT_DURESS';
-        emg.severity = 'CRITICAL';
-        await emg.save();
-      }
-
-      if (io) {
-        emitToOthers(io, user._id, 'EMERGENCY_DURESS_ESCALATED', {
-          tripId: trip._id,
-          emergencyIds: activeEmergencies.map((e) => e._id),
-          userId: user._id,
-          message: 'Silent duress PIN entered. Contact police immediately.',
-        });
-      }
-
-      return res.json({
-        success: true,
-        message: 'Panic alarm cancelled and safe tracking resumed.',
-        status: 'ACTIVE',
-        trip: toOwnerTrip(trip),
-      });
-    }
-
-    // Authentic cancellation
-    trip.status = 'ACTIVE';
-    trip.duressView = undefined;
-    trip.emergencySource = undefined;
-    await trip.save();
-
-    const resolvedEmergencies = await Emergency.find({
-      trip: trip._id,
-      status: 'ACTIVE',
-    });
-
-    await Emergency.updateMany(
-      { trip: trip._id, status: 'ACTIVE' },
-      { status: 'RESOLVED', resolvedAt: new Date() }
-    );
-
-    // Resolve all related notifications
-    await Notification.updateMany(
-      {
-        $or: [{ tripId: trip._id }, { senderId: trip.user }],
-        resolvedAt: { $exists: false },
-      },
-      { $set: { resolvedAt: new Date(), isRead: true } }
-    );
-
-    if (io) {
-      io.emit('EMERGENCY_RESOLVED', {
-        tripId: trip._id,
-        emergencyIds: resolvedEmergencies.map((e) => e._id),
-        userId: user._id,
-        resolvedAt: new Date().toISOString(),
-        message: `${user.name} confirmed safe. False alarm resolved.`,
-      });
-      io.emit('TRIP_STATUS_UPDATED', {
-        tripId: trip._id,
-        status: 'ACTIVE',
-      });
-    }
-
-    // Dispatch resolution push notification to guardians
-    try {
-      const targetPushUsers = await User.find({
-        _id: { $ne: req.user._id },
-        'pushSubscription.endpoint': { $exists: true, $ne: null, $ne: '' },
-      });
-      for (const pushUser of targetPushUsers) {
-        if (pushUser.pushSubscription) {
-          sendPushNotification(pushUser.pushSubscription, {
-            title: '✅ FALSE ALARM RESOLVED',
-            body: `${user.name} entered safety PIN and confirmed safe. False alarm resolved.`,
-            icon: '/logo.png',
-            url: `/notifications`,
-            data: { url: `/notifications` },
-            tag: `emergency-resolved-${Date.now()}`,
-            renotify: true,
-          }).catch((e) => console.error('Push notification resolve error:', e));
-        }
-      }
-    } catch (_) {}
-
-    return res.json({
-      success: true,
-      message: 'Panic alarm cancelled and safe tracking resumed.',
-      status: 'ACTIVE',
-      trip: toOwnerTrip(trip),
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
 // @desc    Deactivate alarm (Dual-PIN safety check)
 // @route   POST /api/trips/:id/deactivate-alarm
 export const deactivateAlarm = async (req, res, next) => {
@@ -755,26 +656,29 @@ export const deactivateAlarm = async (req, res, next) => {
       return res.status(403).json({ message: 'Not authorized for this trip.' });
     }
 
-    const user = await loadUserWithPins(req.user._id);
-    const pinResult = await checkAlarmPin(user, pinToVerify);
-    if (!pinResult) {
-      return res.status(400).json({ message: INCORRECT_PIN_MESSAGE });
-    }
+    const { refusal, result: pinResult, user, settle } = await enterPin(req.user._id, pinToVerify);
+    if (refusal) return res.status(refusal.status).json(refusal.body);
 
-    // Both PINs send this same reply, so the screen cannot tell them apart.
-    const sendDisarmedReply = () =>
+    // Both PINs send this same reply after the same time, so the screen cannot tell them apart.
+    const sendDisarmedReply = async () => {
+      await settle();
       res.json({
         success: true,
         message: finishJourney ? 'Journey completed safely.' : 'Alarm deactivated and safe journey resumed.',
         status: ownerTripStatus(trip),
         trip: toOwnerTrip(trip),
       });
+    };
 
     const io = req.app.get('io');
 
     if (pinResult === 'DURESS') {
-      trip.duressView = finishJourney ? 'COMPLETED' : 'ACTIVE';
-      if (finishJourney) trip.completedAt = new Date();
+      // A ride that was finished before stays finished on this phone.
+      const isOver = finishJourney || ownerTripStatus(trip) === 'COMPLETED';
+      trip.duressView = isOver ? 'COMPLETED' : 'ACTIVE';
+      if (isOver) trip.completedAt = trip.completedAt || new Date();
+      // Or the database would delete it with the alarm still open.
+      trip.expiresAt = undefined;
       trip.duressTriggeredAt = new Date();
       if (typeof latitude === 'number' && typeof longitude === 'number') {
         trip.duressLastLocation = { lat: latitude, lng: longitude };
@@ -786,15 +690,10 @@ export const deactivateAlarm = async (req, res, next) => {
         coords: latitude && longitude ? { lat: latitude, lng: longitude } : undefined,
       });
 
-      const duressAlerts = await Emergency.find({ trip: trip._id, status: 'ACTIVE' });
-      for (const emg of duressAlerts) {
-        emg.alertType = 'SILENT_DURESS';
-        emg.severity = 'CRITICAL';
-        await emg.save();
-      }
+      const { alarms: duressAlerts } = await turnAlarmsSilent(req.user._id);
 
       if (io) {
-        emitToOthers(io, user._id, 'EMERGENCY_DURESS_ESCALATED', {
+        emitToWatchers(io, user._id, 'EMERGENCY_DURESS_ESCALATED', {
           tripId: trip._id,
           emergencyIds: duressAlerts.map((e) => e._id),
           userId: user._id,
@@ -806,49 +705,46 @@ export const deactivateAlarm = async (req, res, next) => {
         });
       }
 
+      // Dispatch Silent Duress push notification with direct live tracking link
+      try {
+        const trackUrl = trip.trackingToken ? `/track/${trip.trackingToken}` : '/notifications';
+        const targetPushUsers = await findPushWatchers(req.user._id);
+        for (const pushUser of targetPushUsers) {
+          pushToPerson(pushUser, {
+            title: '🚨 SILENT DURESS ALERT',
+            body: `${user.name} entered a silent duress PIN! Tap to open live tracking stream.`,
+            icon: '/logo.png',
+            url: trackUrl,
+            data: { url: trackUrl },
+            tag: `silent-duress-${trip._id}-${Date.now()}`,
+            renotify: true,
+          }).catch((e) => console.error('Push notification duress error:', e));
+        }
+      } catch (_) {}
+
       return sendDisarmedReply();
     }
 
-    // Check if panic mode or active emergency was actually active before disarming
-    const wasInPanicMode = trip.status === 'EMERGENCY' || trip.status === 'DURESS';
-    const activeEmergencies = await Emergency.find({
-      trip: trip._id,
-      status: 'ACTIVE',
-    });
-    const hadActiveAlarm = wasInPanicMode || activeEmergencies.length > 0;
-
-    // Genuine disarm / finish
-    if (finishJourney) {
+    const wasInAlarm = trip.status === 'EMERGENCY' || trip.status === 'DURESS';
+    const wasFinished = ownerTripStatus(trip) === 'COMPLETED';
+    if (finishJourney && !wasFinished) {
       cancelPendingSafetyCheck(trip, 'TRIP_COMPLETED', 'journey finished via PIN');
       trip.status = 'COMPLETED';
       trip.completedAt = new Date();
+      trip.expiresAt = new Date(trip.completedAt.getTime() + RIDE_KEPT_MS);
       trip.trackingActive = false;
       trip.safetyStatus = 'SAFE';
       trip.emergencySource = undefined;
-    } else {
-      trip.status = 'ACTIVE';
-      trip.emergencySource = undefined;
-    }
-    trip.duressView = undefined;
+      trip.duressView = undefined;
+    } else if (wasInAlarm) restoreTripAfterEmergency(trip);
     await trip.save();
 
+    const { alarms: activeEmergencies, rides: otherRides } = await endAllAlarms(req.user._id);
+    const hadActiveAlarm = wasInAlarm || activeEmergencies.length > 0;
+
     if (hadActiveAlarm) {
-      await Emergency.updateMany(
-        { trip: trip._id, status: 'ACTIVE' },
-        { status: 'RESOLVED', resolvedAt: new Date() }
-      );
-
-      // Resolve all related notifications
-      await Notification.updateMany(
-        {
-          $or: [{ tripId: trip._id }, { senderId: trip.user }],
-          resolvedAt: { $exists: false },
-        },
-        { $set: { resolvedAt: new Date(), isRead: true } }
-      );
-
       if (io) {
-        io.emit('EMERGENCY_RESOLVED', {
+        emitToCircle(io, trip.user, 'EMERGENCY_RESOLVED', {
           tripId: trip._id,
           emergencyIds: activeEmergencies.map((e) => e._id),
           userId: req.user._id,
@@ -861,24 +757,17 @@ export const deactivateAlarm = async (req, res, next) => {
 
       // Dispatch resolution push notification to guardians ONLY when an alarm was active
       try {
-        const targetPushUsers = await User.find({
-          _id: { $ne: req.user._id },
-          'pushSubscription.endpoint': { $exists: true, $ne: null, $ne: '' },
-        });
+        const targetPushUsers = await findPushWatchers(req.user._id);
         for (const pushUser of targetPushUsers) {
-          if (pushUser.pushSubscription) {
-            sendPushNotification(pushUser.pushSubscription, {
-              title: '✅ FALSE ALARM RESOLVED',
-              body: finishJourney
-                ? `${user?.name || 'Commuter'} entered safety PIN. False alarm resolved and journey completed safely.`
-                : `${user?.name || 'Commuter'} entered safety PIN and confirmed safe. False alarm resolved.`,
-              icon: '/logo.png',
-              url: `/notifications`,
-              data: { url: `/notifications` },
-              tag: `emergency-resolved-${Date.now()}`,
-              renotify: true,
-            }).catch((e) => console.error('Push notification resolve error:', e));
-          }
+          pushToPerson(pushUser, {
+            title: `${user.name} এখন নিরাপদ · ${user.name} is safe now`,
+            body: finishJourney ? 'অ্যালার্ম বন্ধ করেছেন, আর পৌঁছে গেছেন।' : 'নিজেই অ্যালার্ম বন্ধ করেছেন।',
+            icon: '/logo.png',
+            url: `/notifications`,
+            data: { url: `/notifications` },
+            tag: `emergency-resolved-${Date.now()}`,
+            renotify: true,
+          }).catch((e) => console.error('Push notification resolve error:', e));
         }
       } catch (_) {}
     } else {
@@ -886,32 +775,27 @@ export const deactivateAlarm = async (req, res, next) => {
       // Do NOT send any "FALSE ALARM RESOLVED" notification!
       if (finishJourney) {
         try {
-          const targetPushUsers = await User.find({
-            _id: { $ne: req.user._id },
-            'pushSubscription.endpoint': { $exists: true, $ne: null, $ne: '' },
-          });
+          const targetPushUsers = await findPushWatchers(req.user._id);
           for (const pushUser of targetPushUsers) {
-            if (pushUser.pushSubscription) {
-              sendPushNotification(pushUser.pushSubscription, {
-                title: '🏁 JOURNEY COMPLETED SAFELY',
-                body: `${user?.name || 'Commuter'} arrived safely and completed their journey.`,
-                icon: '/logo.png',
-                url: `/log-journey`,
-                data: { url: `/log-journey` },
-                tag: `journey-completed-${trip._id}`,
-                renotify: false,
-              }).catch((e) => console.error('Push notification completion error:', e));
-            }
+            pushToPerson(pushUser, {
+              title: `${user.name} পৌঁছে গেছেন · ${user.name} has arrived`,
+              body: 'রাইড শেষ, লাইভ ম্যাপ বন্ধ।',
+              icon: '/logo.png',
+              url: `/log-journey`,
+              data: { url: `/log-journey` },
+              tag: `journey-completed-${trip._id}`,
+              renotify: false,
+            }).catch((e) => console.error('Push notification completion error:', e));
           }
         } catch (_) {}
       }
     }
 
-    if (io) {
-      io.emit('TRIP_STATUS_UPDATED', {
-        tripId: trip._id,
-        status: trip.status,
-        completedAt: trip.completedAt,
+    for (const ride of io ? [trip, ...otherRides] : []) {
+      emitToCircle(io, trip.user, 'TRIP_STATUS_UPDATED', {
+        tripId: ride._id,
+        status: ride.status,
+        completedAt: ride.completedAt,
       });
     }
 
@@ -920,6 +804,10 @@ export const deactivateAlarm = async (req, res, next) => {
     next(error);
   }
 };
+
+// @desc    Cancel false alarm & resume active trip
+// @route   PUT /api/trips/:id/cancel-panic
+export const cancelPanic = deactivateAlarm;
 
 // @desc    Get user's safe journey history
 // @route   GET /api/trips/history
@@ -954,36 +842,44 @@ export const getTripByTrackingToken = async (req, res, next) => {
     }
 
     const now = new Date();
-    const isExpired = trip.trackingExpiresAt && new Date(trip.trackingExpiresAt) < now;
+    const isExpired = isLinkOver(trip);
     const isCompleted = trip.status === 'COMPLETED';
 
     if (!trip.trackingActive || isExpired || isCompleted) {
+      // A ride that once had a duress alarm may have been closed by someone else. Never call that "completed safely".
+      const isArrived = isCompleted && !trip.duressTriggeredAt;
       return res.status(200).json({
         valid: false,
-        reason: isCompleted ? 'TRIP_COMPLETED' : (isExpired ? 'EXPIRED' : 'DEACTIVATED'),
-        message: isCompleted
+        reason: isArrived ? 'TRIP_COMPLETED' : isExpired ? 'EXPIRED' : 'DEACTIVATED',
+        message: isArrived
           ? 'This journey has completed safely. Live tracking session is closed.'
-          : 'This emergency tracking link has expired (4-hour time limit reached).',
+          : isExpired
+            ? 'This link ended: nothing was heard from the phone for 4 hours.'
+            : 'This tracking link was closed.',
         trip: {
           _id: trip._id,
           destination: trip.destination,
-          completedAt: trip.completedAt,
+          completedAt: isArrived ? trip.completedAt : undefined,
         },
       });
     }
 
-    // Fetch recent location logs (up to last 150 points for live breadcrumb trail)
+    // The newest 150 points, oldest first.
     const logs = await LocationLog.find({ trip: trip._id })
-      .sort({ recordedAt: 1, timestamp: 1 })
+      .sort({ recordedAt: -1 })
       .limit(150)
-      .select('location latitude longitude batteryLevel recordedAt timestamp');
+      .select('location batteryLevel recordedAt')
+      .lean();
 
-    const breadcrumbs = logs.map((log) => ({
-      lat: log.location?.coordinates ? log.location.coordinates[1] : log.latitude,
-      lng: log.location?.coordinates ? log.location.coordinates[0] : log.longitude,
-      batteryLevel: log.batteryLevel,
-      recordedAt: log.recordedAt || log.timestamp,
-    }));
+    const breadcrumbs = logs
+      .reverse()
+      .filter((log) => log.location?.coordinates?.length === 2)
+      .map((log) => ({
+        lat: log.location.coordinates[1],
+        lng: log.location.coordinates[0],
+        batteryLevel: log.batteryLevel,
+        recordedAt: log.recordedAt,
+      }));
 
     const lastCoord = breadcrumbs.length > 0
       ? breadcrumbs[breadcrumbs.length - 1]
@@ -993,7 +889,9 @@ export const getTripByTrackingToken = async (req, res, next) => {
       valid: true,
       trip: {
         _id: trip._id,
-        status: trip.status,
+        status: publicTripStatus(trip),
+        // Only a battery alarm is named, so a duress alarm still looks like any other.
+        isBatteryAlarm: trip.status === 'EMERGENCY' && trip.emergencySource === 'BATTERY_CRITICAL',
         vehicleType: trip.vehicleType,
         numberPlate: trip.numberPlate,
         vehicleColor: trip.vehicleColor,
@@ -1007,7 +905,7 @@ export const getTripByTrackingToken = async (req, res, next) => {
         lastHeartbeatAt: trip.lastHeartbeatAt,
         trackingExpiresAt: trip.trackingExpiresAt,
         safetyStatus: trip.safetyStatus,
-        trackingMode: trip.status === 'EMERGENCY' || trip.status === 'DURESS' ? 'EMERGENCY' : trip.safetyStatus === 'UNSAFE' ? 'UNSAFE' : 'NORMAL',
+        trackingMode: publicTrackingMode(trip),
         createdAt: trip.createdAt,
       },
       commuter: {
@@ -1021,6 +919,7 @@ export const getTripByTrackingToken = async (req, res, next) => {
       locationLogs: breadcrumbs,
       expiresAt: trip.trackingExpiresAt,
       isActive: trip.trackingActive,
+      serverTime: now,
       expiresInSeconds: Math.max(0, Math.floor((new Date(trip.trackingExpiresAt).getTime() - now.getTime()) / 1000)),
     });
   } catch (error) {
@@ -1047,17 +946,21 @@ export const handleCoordinateBatch = async (req, res, next) => {
       return res.status(403).json({ message: 'Not authorized to submit coordinates for this trip.' });
     }
 
+    const now = Date.now();
     const docsToInsert = points
-      .filter((p) => typeof p.lat === 'number' && typeof p.lng === 'number')
-      .map((p) => ({
-        trip: trip._id,
-        latitude: p.lat,
-        longitude: p.lng,
-        batteryLevel: typeof p.batteryLevel === 'number' ? p.batteryLevel : trip.batteryLevel,
-        networkStrength: typeof p.networkStrength === 'number' ? p.networkStrength : 0,
-        isBackground: Boolean(p.isBackground),
-        timestamp: p.timestamp ? new Date(p.timestamp) : new Date(),
-      }));
+      .filter((p) => Math.abs(p?.lat) <= 90 && Math.abs(p?.lng) <= 180 && typeof p.lat === 'number' && typeof p.lng === 'number')
+      .map((p) => {
+        // A phone clock that runs ahead must not make this point the newest one for good.
+        const takenAt = new Date(p.timestamp).getTime();
+        return {
+          trip: trip._id,
+          user: trip.user,
+          location: { type: 'Point', coordinates: [p.lng, p.lat] },
+          batteryLevel: typeof p.batteryLevel === 'number' ? p.batteryLevel : undefined,
+          trackingMode: ['NORMAL', 'UNSAFE', 'EMERGENCY'].includes(p.trackingMode) ? p.trackingMode : 'NORMAL',
+          recordedAt: new Date(takenAt ? Math.min(takenAt, now) : now),
+        };
+      });
 
     if (docsToInsert.length === 0) {
       return res.status(400).json({ message: 'All points in batch had invalid coordinates.' });
@@ -1065,27 +968,28 @@ export const handleCoordinateBatch = async (req, res, next) => {
 
     await LocationLog.insertMany(docsToInsert, { ordered: false });
 
-    const sortedByTime = [...docsToInsert].sort((a, b) => b.timestamp - a.timestamp);
+    const sortedByTime = [...docsToInsert].sort((a, b) => b.recordedAt - a.recordedAt);
     const freshest = sortedByTime[0];
 
-    if (freshest && freshest.timestamp > trip.lastHeartbeatAt) {
-      trip.lastHeartbeatAt = freshest.timestamp;
-      trip.batteryLevel = freshest.batteryLevel;
-      if (trip.status === 'SIGNAL_LOST') {
-        trip.status = 'ACTIVE';
+    if (freshest && freshest.recordedAt > trip.lastHeartbeatAt) {
+      trip.lastHeartbeatAt = freshest.recordedAt;
+      // Old saved points alone do not mean that the phone is back.
+      if (now - freshest.recordedAt < SIGNAL_LOSS_TIMEOUT_MS) {
+        extendLiveLink(trip);
+        await signalIsBack(trip, req.app.get('io'));
       }
       await trip.save();
     }
 
     const io = req.app.get('io');
     if (io) {
-      io.emit('LOCATION_BATCH_RECEIVED', {
+      emitToWatchers(io, trip.user, 'LOCATION_BATCH_RECEIVED', {
         tripId: trip._id,
         count: docsToInsert.length,
         freshestPoint: {
-          latitude: freshest.latitude,
-          longitude: freshest.longitude,
-          timestamp: freshest.timestamp,
+          latitude: freshest.location.coordinates[1],
+          longitude: freshest.location.coordinates[0],
+          timestamp: freshest.recordedAt,
         },
       });
     }
@@ -1106,7 +1010,7 @@ export const handleCoordinateBatch = async (req, res, next) => {
 // @route   POST /api/trips/:id/battery-emergency
 export const reportDeadBattery = async (req, res, next) => {
   try {
-    const { batteryLevel, lastKnownCoords } = req.body;
+    const { batteryLevel, latitude, longitude } = req.body;
     const trip = await Trip.findById(req.params.id);
     if (!trip) {
       return res.status(404).json({ message: 'Trip not found.' });
@@ -1115,64 +1019,54 @@ export const reportDeadBattery = async (req, res, next) => {
     if (trip.user.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Not authorized for this trip.' });
     }
+    // A battery alarm belongs to a ride that goes on. The SOS button works without a ride.
+    if (ownerTripStatus(trip) === 'COMPLETED') return res.json({ success: true, message: 'The ride is over.', tripStatus: 'COMPLETED' });
 
+    const io = req.app.get('io');
+    const position = await findSosPosition({ userId: trip.user, trip, latitude, longitude });
+    const hadAlarm = ['EMERGENCY', 'DURESS'].includes(trip.status);
+    openLivePage(trip);
     await escalateToEmergency(trip, {
       source: 'BATTERY_CRITICAL',
-      io: req.app.get('io'),
-      batteryLevel: typeof batteryLevel === 'number' ? batteryLevel : 0,
-      coords: lastKnownCoords,
+      io,
+      // The phone sends a fraction here (0.05), and a percentage everywhere else.
+      batteryLevel: typeof batteryLevel === 'number' ? Math.round(batteryLevel <= 1 ? batteryLevel * 100 : batteryLevel) : 0,
+      coords: position.source === 'LIVE' ? { lat: position.latitude, lng: position.longitude } : undefined,
+      // After a duress PIN the alarm must stay hidden from the commuter's own phone.
+      isDuress: trip.status === 'DURESS',
     });
 
-    const populatedUser = await User.findById(trip.user)
-      .select('name phone email guardians')
-      .populate('guardians.user', 'email name');
-    const commuterName = populatedUser?.name || 'Your commuter';
-    const vehicleInfo = `${trip.vehicleType || 'vehicle'} (${trip.numberPlate || 'no plate'})`;
-    const destination = trip.destination || 'their destination';
+    const commuter = await User.findById(trip.user)
+      .select('name phone email avatarUrl guardians')
+      .populate('guardians.user', 'name email phone');
+    const location = await describeSosPosition(position);
+    const alarm = { trip, commuter, alertType: 'BATTERY_CRITICAL', location };
+    const activationTime = new Date();
 
-    const coordsStr = lastKnownCoords?.lat && lastKnownCoords?.lng
-      ? ` Last coordinates: ${lastKnownCoords.lat.toFixed(4)}, ${lastKnownCoords.lng.toFixed(4)}.`
-      : '';
-
-    const alertMessage =
-      `[PATHPROHORI CRITICAL ALERT] ${commuterName}'s phone battery has died during their journey in ${vehicleInfo} to ${destination}.${coordsStr} Emergency mode activated.`;
-
-    if (populatedUser?.guardians && Array.isArray(populatedUser.guardians)) {
-      for (const guardian of populatedUser.guardians) {
-        if (guardian.phone) {
-          sendEmergencySMS(guardian.phone, alertMessage).catch((e) =>
-            console.error('[Battery Emergency SMS failed]', e)
-          );
-        }
-      }
-
-      const guardianEmails = populatedUser.guardians
-        .map((g) => g.email || (g.user && g.user.email))
-        .filter((e) => typeof e === 'string' && e.trim().length > 3);
-
-      if (guardianEmails.length > 0) {
-        const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
-        sendEmergencyEmail({
-          toEmail: [...new Set(guardianEmails)],
-          commuter: populatedUser,
-          location: {
-            latitude: lastKnownCoords?.lat,
-            longitude: lastKnownCoords?.lng,
-            address: coordsStr ? `Last known GPS${coordsStr}` : 'Location unavailable',
-          },
-          trip,
-          trackingUrl: trip.trackingToken ? `${clientUrl}/track/${trip.trackingToken}` : `${clientUrl}/notifications`,
-          alertType: 'BATTERY_CRITICAL',
-          emergencyMessage: alertMessage,
-          activationTime: new Date(),
-        }).catch((e) => console.error('[Battery Emergency Email failed]', e));
-      }
+    // A ride that is in alarm already keeps that one alarm. The people watching only hear that its phone is dying.
+    let emergency;
+    if (!hadAlarm) {
+      emergency = await Emergency.create({
+        user: trip.user,
+        trip: trip._id,
+        trackingToken: trip.trackingToken,
+        location,
+        status: 'ACTIVE',
+        alertType: alarm.alertType,
+        severity: 'HIGH',
+        triggeredAt: activationTime,
+      }).catch((error) => console.error('[Battery Emergency] Not saved, but still sent:', error.message));
+      showAlarm(io, { ...alarm, emergency });
     }
+    // Not awaited: this phone may switch off at any moment and waits for nothing.
+    broadcastAlarm({ ...alarm, activationTime }).catch((error) =>
+      console.error('[Battery Emergency] Not sent:', error.message)
+    );
 
     return res.status(200).json({
       success: true,
       message: 'Dead-battery emergency alert broadcast to guardians.',
-      tripStatus: trip.status,
+      tripStatus: ownerTripStatus(trip),
     });
   } catch (error) {
     console.error('[Battery Emergency Error]', error);
@@ -1248,7 +1142,7 @@ export const updateBatteryTelemetry = async (req, res, next) => {
 
     const io = req.app.get('io');
     if (io) {
-      io.emit('BATTERY_UPDATED', {
+      emitToWatchers(io, trip.user, 'BATTERY_UPDATED', {
         tripId: trip._id,
         batteryLevel,
         isCharging: trip.isCharging,
@@ -1262,194 +1156,6 @@ export const updateBatteryTelemetry = async (req, res, next) => {
       isCharging: trip.isCharging,
     });
   } catch (error) {
-    next(error);
-  }
-};
-
-// @desc    Upload captured photo to evidence locker
-// @route   POST /api/trips/:id/evidence/photo
-export const uploadEvidencePhoto = async (req, res, next) => {
-  try {
-    const { id } = req.params;
-    const { image, sequenceIndex, sizeBytes } = req.body;
-
-    if (!image) {
-      return res.status(400).json({ message: 'No photo data provided.' });
-    }
-
-    const trip = await Trip.findById(id);
-    if (!trip) {
-      return res.status(404).json({ message: 'Trip session not found.' });
-    }
-
-    const uploadResponse = await cloudinary.uploader.upload(image, {
-      folder: 'pathprohori_evidence/photos',
-      resource_type: 'image',
-    });
-
-    const photoObj = {
-      url: uploadResponse.secure_url,
-      public_id: uploadResponse.public_id,
-      capturedAt: new Date(),
-      sizeBytes: sizeBytes || uploadResponse.bytes || 0,
-      sequenceIndex: Number(sequenceIndex) || 0,
-    };
-
-    if (!trip.evidence) {
-      trip.evidence = { photos: [], audioClips: [], captureStatus: 'CAPTURING', totalSizeBytes: 0 };
-    }
-
-    trip.evidence.photos.push(photoObj);
-    trip.evidence.totalSizeBytes = (trip.evidence.totalSizeBytes || 0) + (photoObj.sizeBytes || 0);
-    trip.evidence.captureStatus = 'CAPTURING';
-
-    await trip.save();
-
-    const io = req.app.get('io');
-    if (io) {
-      io.emit('EVIDENCE_CAPTURED', {
-        tripId: trip._id,
-        type: 'PHOTO',
-        photo: photoObj,
-        evidence: trip.evidence,
-      });
-    }
-
-    return res.status(201).json({
-      success: true,
-      message: 'Evidence photo saved to secure locker.',
-      photo: photoObj,
-      totalPhotos: trip.evidence.photos.length,
-      totalSizeBytes: trip.evidence.totalSizeBytes,
-    });
-  } catch (error) {
-    console.error('[Upload Trip Photo Error]', error);
-    next(error);
-  }
-};
-
-// @desc    Upload captured audio clip to evidence locker
-// @route   POST /api/trips/:id/evidence/audio
-export const uploadEvidenceAudio = async (req, res, next) => {
-  try {
-    const { id } = req.params;
-    const { audio, durationSec, sizeBytes } = req.body;
-
-    if (!audio) {
-      return res.status(400).json({ message: 'No audio data provided.' });
-    }
-
-    const trip = await Trip.findById(id);
-    if (!trip) {
-      return res.status(404).json({ message: 'Trip session not found.' });
-    }
-
-    let formattedAudio = audio;
-    if (typeof formattedAudio === 'string' && formattedAudio.startsWith('data:')) {
-      formattedAudio = formattedAudio.replace(
-        /^data:audio\/[a-zA-Z0-9.-]+(;codecs=[^;]+)?;base64,/i,
-        'data:video/webm;base64,'
-      );
-    }
-
-    const uploadResponse = await cloudinary.uploader.upload(formattedAudio, {
-      folder: 'pathprohori_evidence/audio',
-      resource_type: 'video',
-    });
-
-    const audioObj = {
-      url: uploadResponse.secure_url,
-      public_id: uploadResponse.public_id,
-      capturedAt: new Date(),
-      durationSec: Number(durationSec) || 5,
-      sizeBytes: sizeBytes || uploadResponse.bytes || 0,
-    };
-
-    if (!trip.evidence) {
-      trip.evidence = { photos: [], audioClips: [], captureStatus: 'CAPTURING', totalSizeBytes: 0 };
-    }
-
-    trip.evidence.audioClips.push(audioObj);
-    trip.evidence.totalSizeBytes = (trip.evidence.totalSizeBytes || 0) + (audioObj.sizeBytes || 0);
-    trip.evidence.captureStatus = 'COMPLETED';
-
-    await trip.save();
-
-    const io = req.app.get('io');
-    if (io) {
-      io.emit('EVIDENCE_CAPTURED', {
-        tripId: trip._id,
-        type: 'AUDIO',
-        audioClip: audioObj,
-        evidence: trip.evidence,
-      });
-    }
-
-    return res.status(201).json({
-      success: true,
-      message: 'Evidence audio clip saved to secure locker.',
-      audioClip: audioObj,
-      totalAudioClips: trip.evidence.audioClips.length,
-      totalSizeBytes: trip.evidence.totalSizeBytes,
-    });
-  } catch (error) {
-    console.error('[Upload Trip Audio Error]', error);
-    next(error);
-  }
-};
-
-// @desc    Retrieve Evidence Locker for a trip
-// @route   GET /api/trips/:id/evidence
-export const getTripEvidence = async (req, res, next) => {
-  try {
-    const { id } = req.params;
-    const trip = await Trip.findById(id).populate('user', 'name email phone avatarUrl');
-
-    if (!trip) {
-      return res.status(404).json({ message: 'Trip session not found.' });
-    }
-
-    return res.json({
-      success: true,
-      tripId: trip._id,
-      user: trip.user,
-      status:
-        String(trip.user?._id) === String(req.user._id) ? ownerTripStatus(trip) : trip.status,
-      evidence: trip.evidence || {
-        photos: [],
-        audioClips: [],
-        captureStatus: 'PENDING',
-        totalSizeBytes: 0,
-      },
-    });
-  } catch (error) {
-    console.error('[Get Trip Evidence Error]', error);
-    next(error);
-  }
-};
-
-// @desc    Update evidence capture status
-// @route   PUT /api/trips/:id/evidence/status
-export const updateEvidenceStatus = async (req, res, next) => {
-  try {
-    const { id } = req.params;
-    const { status } = req.body;
-
-    const trip = await Trip.findById(id);
-    if (!trip) {
-      return res.status(404).json({ message: 'Trip session not found.' });
-    }
-
-    if (!trip.evidence) {
-      trip.evidence = { photos: [], audioClips: [], captureStatus: status || 'PARTIAL', totalSizeBytes: 0 };
-    } else {
-      trip.evidence.captureStatus = status || trip.evidence.captureStatus;
-    }
-
-    await trip.save();
-    return res.json({ success: true, evidence: trip.evidence });
-  } catch (error) {
-    console.error('[Update Evidence Status Error]', error);
     next(error);
   }
 };
@@ -1476,8 +1182,4 @@ export default {
   handleBatteryCriticalEmergency,
   respondToSafetyCheck,
   updateBatteryTelemetry,
-  uploadEvidencePhoto,
-  uploadEvidenceAudio,
-  getTripEvidence,
-  updateEvidenceStatus,
 };

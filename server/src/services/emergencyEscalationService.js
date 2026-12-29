@@ -1,3 +1,4 @@
+import { emitToCircle } from './alertAudience.js';
 import { LocationLog } from '../models/LocationLog.js';
 
 // Cancels a pending Route Deviation / Unexpected Stop safety check on a trip, logging the
@@ -46,7 +47,7 @@ export const escalateToEmergency = async (trip, { source, io, batteryLevel, coor
   }
 
   if (io) {
-    io.emit('TRIP_STATUS_UPDATED', {
+    emitToCircle(io, trip.user, 'TRIP_STATUS_UPDATED', {
       tripId: trip._id,
       status: trip.status,
       source: source || 'MANUAL_PANIC',

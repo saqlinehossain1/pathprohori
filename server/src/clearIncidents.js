@@ -1,13 +1,12 @@
 import mongoose from 'mongoose';
-import dotenv from 'dotenv';
+import { requireEnv } from './config/env.js';
 import { Incident } from './models/Incident.js';
 
-dotenv.config();
+requireEnv('MONGO_URI');
 
 const clearAllIncidents = async () => {
   try {
-    const mongoUri = process.env.MONGO_URI || 'mongodb+srv://saqlinehussain:Donottry2@cluster0.lgfmhge.mongodb.net/pathprohori?retryWrites=true&w=majority&appName=Cluster0';
-    await mongoose.connect(mongoUri);
+    await mongoose.connect(process.env.MONGO_URI);
     console.log('[Database] Connected to MongoDB...');
 
     const result = await Incident.deleteMany({});

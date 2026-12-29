@@ -1,5 +1,6 @@
 import express from 'express';
 import { protect, protectFromHeaderOrBody } from '../middleware/authMiddleware.js';
+import { sosLimit } from '../middleware/limits.js';
 import {
   createTrip,
   getActiveTrip,
@@ -14,15 +15,17 @@ import {
   respondToSafetyCheck,
   getPublicTrackingData,
   updateSafetyStatus,
-  uploadEvidencePhoto,
-  uploadEvidenceAudio,
-  getTripEvidence,
-  updateEvidenceStatus,
 } from '../controllers/tripController.js';
+import {
+  getEmergencyEvidence,
+  updateEvidenceStatus,
+  uploadEmergencyAudio,
+  uploadEmergencyPhoto,
+} from '../controllers/emergencyController.js';
 
 const router = express.Router();
 
-// Public Guardian Tracking Route (Self-Destructing 4h Link - No Login Required)
+// Public Guardian Tracking Route (the link works while the ride goes on, no sign-in needed)
 router.get('/track/:token', getPublicTrackingData);
 
 router.post('/', protect, createTrip);
@@ -31,7 +34,7 @@ router.get('/history', protect, getUserTripHistory);
 router.patch('/:id/safety-status', protect, updateSafetyStatus);
 router.post('/:id/heartbeat', protect, sendHeartbeat);
 router.put('/:id/complete', protect, completeTrip);
-router.post('/:id/trigger-panic', protect, triggerPanic);
+router.post('/:id/trigger-panic', protect, sosLimit, triggerPanic);
 router.put('/:id/cancel-panic', protect, cancelPanic);
 router.post('/:id/deactivate-alarm', protect, deactivateAlarm);
 
@@ -45,9 +48,9 @@ router.post('/:id/battery-emergency', protectFromHeaderOrBody, handleBatteryCrit
 router.post('/:id/coordinates/batch', protect, addCoordinateBatch);
 
 // Evidence Locker Endpoints
-router.post('/:id/evidence/photo', protect, uploadEvidencePhoto);
-router.post('/:id/evidence/audio', protect, uploadEvidenceAudio);
-router.get('/:id/evidence', protect, getTripEvidence);
+router.post('/:id/evidence/photo', protect, uploadEmergencyPhoto);
+router.post('/:id/evidence/audio', protect, uploadEmergencyAudio);
+router.get('/:id/evidence', protect, getEmergencyEvidence);
 router.put('/:id/evidence/status', protect, updateEvidenceStatus);
 
 export default router;

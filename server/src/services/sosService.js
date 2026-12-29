@@ -1,11 +1,12 @@
 import { Emergency } from '../models/Emergency.js';
 import { LocationLog } from '../models/LocationLog.js';
-import { User } from '../models/User.js';
 import { getIO } from '../socket.js';
+import { formatDhakaTime, getPushWords } from './alarmWords.js';
+import { findWatchers, isStaff } from './alertAudience.js';
 import { getReverseGeocodedAddress } from '../controllers/emergencyController.js';
 import { sendEmergencyEmail } from './emailService.js';
-import { sendPushNotification } from './pushService.js';
-import { makeEmergencyCall, sendEmergencySMS } from './twilioService.js';
+import { getPushAddresses, pushToPerson } from './pushService.js';
+import { formatPhoneNumber, makeEmergencyCall, sendEmergencySMS } from './twilioService.js';
 
 const LIVE_MAX_AGE_MS = 2 * 60 * 1000;
 const LAST_KNOWN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -45,9 +46,9 @@ export const findSosPosition = async ({ userId, trip, latitude, longitude, locat
     const logs = await LocationLog.find({
       user: userId,
       purged: { $ne: true },
-      createdAt: { $gte: new Date(now - LAST_KNOWN_MAX_AGE_MS) },
+      recordedAt: { $gte: new Date(now - LAST_KNOWN_MAX_AGE_MS) },
     })
-      .sort({ createdAt: -1 })
+      .sort({ recordedAt: -1 })
       .limit(10);
     for (const log of logs) {
       const [lng, lat] = log.location?.coordinates || [];
@@ -66,15 +67,6 @@ export const findSosPosition = async ({ userId, trip, latitude, longitude, locat
   candidates.sort((a, b) => new Date(b.recordedAt) - new Date(a.recordedAt));
   return candidates[0] ? { ...candidates[0], source: 'LAST_KNOWN' } : { source: 'NONE' };
 };
-
-const formatDhakaTime = (date) =>
-  new Date(date).toLocaleString('en-US', {
-    timeZone: 'Asia/Dhaka',
-    day: 'numeric',
-    month: 'short',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
 
 // Adds an address. SMS, calls, email and the app all print it, so it also says when a
 // position is old or missing.
@@ -134,42 +126,28 @@ export const createDeliveryTracker = (guardianCount) => {
 
 const cleanEmail = (email) => (typeof email === 'string' ? email.trim().toLowerCase() : '');
 
-// Phones and emails of the commuter's own guardians only.
+// Phones and emails of the commuter's own guardians only. What the guardian's account says now comes before what was
+// saved when they were chosen.
 export const getGuardianContacts = (user) => {
   const guardians = Array.isArray(user?.guardians) ? user.guardians : [];
   const phones = guardians
-    .map((g) => g.phone || g.user?.phone)
+    .map((g) => g.user?.phone || g.phone)
     .filter((phone) => typeof phone === 'string' && phone.replace(/\D/g, '').length >= 8);
-  const emails = guardians.map((g) => cleanEmail(g.email || g.user?.email)).filter(Boolean);
+  const emails = guardians.map((g) => cleanEmail(g.user?.email || g.email)).filter(Boolean);
   const userIds = guardians.map((g) => String(g.user?._id || g.user || '')).filter(Boolean);
   return {
     count: guardians.length,
-    phones: [...new Set(phones)],
+    // The same number can be written in two ways.
+    phones: [...new Map(phones.map((phone) => [formatPhoneNumber(phone), phone])).values()],
     emails: [...new Set(emails)],
     isGuardian: (account) =>
       userIds.includes(String(account._id)) || emails.includes(cleanEmail(account.email)),
   };
 };
 
-const findInAppRecipients = async (user, contacts) => {
-  const exact = (email) => new RegExp(`^${email.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')}$`, 'i');
-  const usersWhoAssignedMe = await User.find({
-    'guardians.email': { $regex: exact(user.email) },
-  }).select('_id');
-
-  const recipients = await User.find({
-    $or: [
-      { role: { $in: ['guardian', 'operator', 'admin'] } },
-      ...(contacts.emails.length ? [{ email: { $in: contacts.emails.map(exact) } }] : []),
-      ...(usersWhoAssignedMe.length ? [{ _id: { $in: usersWhoAssignedMe.map((u) => u._id) } }] : []),
-    ],
-  });
-  return recipients.filter((r) => String(r._id) !== String(user._id));
-};
-
 /**
- * Raises an SOS for someone who is not on a trip. Every account that saw these alerts before
- * still sees them in the app. SMS and calls go only to the commuter's own guardians; email
+ * Raises an SOS for someone who is not on a trip. In the app, the commuter's own guardians and
+ * operators and admins see it. SMS and calls go only to the commuter's own guardians; email
  * and push also go to operators and admins.
  * `user` must be loaded with .populate('guardians.user').
  */
@@ -203,26 +181,16 @@ export const raiseStandaloneSos = async ({ user, position, isDuress = false }) =
   const activationTime = emergency.triggeredAt;
 
   for (const phone of contacts.phones) {
-    tracker.add(
-      'sms',
-      sendEmergencySMS({ toPhoneNumber: phone, userName: user.name, alertType, activationTime, location })
-    );
-    tracker.add(
-      'call',
-      makeEmergencyCall({
-        guardianPhone: phone,
-        userName: user.name,
-        location: location.source === 'NONE' ? {} : location,
-        emergencyMessage: location.source === 'NONE' ? 'Their location is not available.' : '',
-      })
-    );
+    const message = { userName: user.name, userPhone: user.phone, alertType, activationTime, location };
+    tracker.add('sms', sendEmergencySMS({ ...message, toPhoneNumber: phone }));
+    tracker.add('call', makeEmergencyCall({ ...message, guardianPhone: phone }));
   }
 
   // From here on SMS and calls are already on their way, so a failed lookup must not turn
   // the whole SOS into an error.
   let recipients = [];
   try {
-    recipients = await findInAppRecipients(user, contacts);
+    recipients = await findWatchers(user._id);
     const io = getIO();
     recipients.forEach((recipient) => {
       io.to(`user_${recipient._id}`).emit('EMERGENCY_ALERT', {
@@ -233,7 +201,7 @@ export const raiseStandaloneSos = async ({ user, position, isDuress = false }) =
         message: isDuress
           ? `${user.name} entered a silent duress PIN. Contact police immediately.`
           : `${user.name} has triggered an emergency.`,
-        user: { id: user._id, name: user.name, email: user.email, phone: user.phone },
+        user: { id: user._id, name: user.name, email: user.email, phone: user.phone, avatarUrl: user.avatarUrl },
         location,
         timestamp: activationTime,
       });
@@ -242,11 +210,10 @@ export const raiseStandaloneSos = async ({ user, position, isDuress = false }) =
     console.error('[SOS] In-app alert failed:', error.message);
   }
 
-  const staff = recipients.filter((r) => ['operator', 'admin'].includes(r.role));
+  const staff = recipients.filter(isStaff);
   const email = {
     commuter: user,
     location,
-    emergencyId: emergency._id,
     alertType,
     activationTime,
   };
@@ -263,11 +230,10 @@ export const raiseStandaloneSos = async ({ user, position, isDuress = false }) =
   }
 
   recipients
-    .filter((r) => r.pushSubscription?.endpoint && (contacts.isGuardian(r) || staff.includes(r)))
+    .filter((r) => getPushAddresses(r).length && (contacts.isGuardian(r) || staff.includes(r)))
     .forEach((r) => {
-      const push = sendPushNotification(r.pushSubscription, {
-        title: isDuress ? `🚨 SILENT DURESS ALERT: ${user.name}` : `🚨 SOS: ${user.name}`,
-        body: `${user.name} needs help. ${location.address}`,
+      const push = pushToPerson(r, {
+        ...getPushWords(alertType, user.name, location.address),
         icon: '/logo.png',
         url: '/notifications',
         data: { url: '/notifications' },

@@ -3,6 +3,7 @@ import PDFDocument from 'pdfkit';
 import { Incident } from '../models/Incident.js';
 import { seedInitialIncidents } from '../config/seedData.js';
 import { deleteCloudinaryImage } from '../config/cloudinary.js';
+import { ownPicture } from '../services/pictureService.js';
 
 // Helper to fetch populated incident
 const fetchPopulatedIncident = async (id) => {
@@ -177,6 +178,11 @@ export const createIncident = async (req, res, next) => {
       durationSelected,
     } = req.body;
 
+    const [lng, lat] = [longitude, latitude].map((value) => (value === '' || value == null ? NaN : Number(value)));
+    if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) {
+      return res.status(400).json({ message: 'Choose the place of the danger on the map first.' });
+    }
+
     // Calculate expiration: if 'Don't Know' / unscheduled / invalid, default to 24 hours (1 Day)
     let hours = parseInt(durationHours, 10);
     if (isNaN(hours) || hours <= 0) {
@@ -194,11 +200,11 @@ export const createIncident = async (req, res, next) => {
       locationName: locationName || 'Current Location',
       location: {
         type: 'Point',
-        coordinates: [longitude || 90.4125, latitude || 23.8103],
+        coordinates: [lng, lat],
       },
       severity: severity || 'Med Severity',
       reportedBy: req.user._id,
-      imageUrl,
+      imageUrl: ownPicture(req.user._id, imageUrl),
       durationSelected: durationSelected || `${hours} Hours`,
       expiresAt,
     });
@@ -209,6 +215,9 @@ export const createIncident = async (req, res, next) => {
     next(error);
   }
 };
+
+/** What an edit makes of a picture: undefined leaves it, '' takes it off, another person's changes nothing. */
+const nextPicture = (ownerId, url, current) => (url ? ownPicture(ownerId, url, current) || undefined : url);
 
 // @desc    Update an incident report (Owner/Admin)
 // @route   PUT /api/incidents/:id
@@ -227,7 +236,8 @@ export const updateIncident = async (req, res, next) => {
       return res.status(403).json({ message: 'Not authorized to edit this incident report' });
     }
 
-    const { title, description, locationName, severity, imageUrl } = req.body;
+    const { title, description, locationName, severity } = req.body;
+    const imageUrl = nextPicture(incident.reportedBy, req.body.imageUrl, incident.imageUrl);
 
     if (imageUrl !== undefined && incident.imageUrl && incident.imageUrl !== imageUrl) {
       deleteCloudinaryImage(incident.imageUrl);
@@ -421,7 +431,7 @@ export const addComment = async (req, res, next) => {
       authorRole: req.user.role === 'guardian' ? 'Verified Guardian' : 'Commuter',
       authorAvatar: req.user.avatarUrl || '',
       text: text.trim(),
-      imageUrl: imageUrl || '',
+      imageUrl: ownPicture(req.user._id, imageUrl),
       isEdited: false,
       likes: [],
       dislikes: [],
@@ -464,11 +474,10 @@ export const updateComment = async (req, res, next) => {
     }
 
     if (text) comment.text = text.trim();
-    if (imageUrl !== undefined) {
-      if (comment.imageUrl && comment.imageUrl !== imageUrl) {
-        deleteCloudinaryImage(comment.imageUrl);
-      }
-      comment.imageUrl = imageUrl;
+    const picture = nextPicture(comment.author, imageUrl, comment.imageUrl);
+    if (picture !== undefined) {
+      if (comment.imageUrl && comment.imageUrl !== picture) deleteCloudinaryImage(comment.imageUrl);
+      comment.imageUrl = picture;
     }
     comment.isEdited = true;
 

@@ -16,7 +16,10 @@ const notificationSchema = new mongoose.Schema({
     location: {
         latitude: { type: Number },
         longitude: { type: Number },
-        address: { type: String, default: 'Location unavailable' }
+        address: { type: String, default: 'Location unavailable' },
+        // Set when the place is older than the warning.
+        recordedAt: { type: Date },
+        source: { type: String }
     },
     startingLocation: { type: String, default: 'N/A' },
     destination: { type: String, default: 'N/A' },

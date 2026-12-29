@@ -139,6 +139,7 @@ Guidelines:
         reasoning_format: 'hidden',
         max_completion_tokens: 1024,
       }),
+      signal: AbortSignal.timeout(25000),
     });
 
     const completion = await groqResponse.json();

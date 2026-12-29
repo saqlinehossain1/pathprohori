@@ -9,13 +9,14 @@ import {
     getEmergencyEvidence,
     updateEvidenceStatus,
 } from '../controllers/emergencyController.js';
+import { sosLimit } from '../middleware/limits.js';
 import { protect } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
 // Emergency Alert Endpoints
 router.get('/', protect, getEmergencies);
-router.post('/trigger', protect, triggerEmergency);
+router.post('/trigger', protect, sosLimit, triggerEmergency);
 router.put('/resolve', protect, resolveEmergency);
 router.put('/:id/resolve', protect, resolveMonitoredEmergency);
 

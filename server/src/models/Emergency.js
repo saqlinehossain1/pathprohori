@@ -46,7 +46,7 @@ const emergencySchema = new mongoose.Schema(
 
         alertType: {
             type: String,
-            enum: ['PANIC', 'FALSE_ALARM', 'SILENT_DURESS', 'ROUTE_DEVIATION', 'UNEXPECTED_STOP'],
+            enum: ['PANIC', 'FALSE_ALARM', 'SILENT_DURESS', 'ROUTE_DEVIATION', 'UNEXPECTED_STOP', 'BATTERY_CRITICAL'],
             default: 'PANIC',
         },
 
@@ -72,8 +72,11 @@ const emergencySchema = new mongoose.Schema(
         evidence: {
             photos: [
                 {
-                    url: { type: String, required: true },
+                    // Only files from before they were stored locked have a url.
+                    url: { type: String },
                     public_id: { type: String },
+                    format: { type: String },
+                    delivery: { type: String, enum: ['upload', 'authenticated'] },
                     capturedAt: { type: Date, default: Date.now },
                     sizeBytes: { type: Number, default: 0 },
                     sequenceIndex: { type: Number, default: 0 },
@@ -81,8 +84,11 @@ const emergencySchema = new mongoose.Schema(
             ],
             audioClips: [
                 {
-                    url: { type: String, required: true },
+                    // Only files from before they were stored locked have a url.
+                    url: { type: String },
                     public_id: { type: String },
+                    format: { type: String },
+                    delivery: { type: String, enum: ['upload', 'authenticated'] },
                     capturedAt: { type: Date, default: Date.now },
                     durationSec: { type: Number, default: 0 },
                     sizeBytes: { type: Number, default: 0 },

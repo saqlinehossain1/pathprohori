@@ -4,10 +4,12 @@ import { Trip } from '../models/Trip.js';
 import { User } from '../models/User.js';
 import Notification from '../models/Notification.js';
 import { getIO } from '../socket.js';
-import cloudinary from '../config/cloudinary.js';
 import { findSosPosition, raiseStandaloneSos } from '../services/sosService.js';
-import { checkAlarmPin, loadUserWithPins, INCORRECT_PIN_MESSAGE } from '../services/alarmPinService.js';
-import { emitToOthers, restoreTripAfterEmergency } from '../services/duressViewService.js';
+import { enterPin } from '../services/alarmPinService.js';
+import { emitToCircle, emitToWatchers, isWatcher, watchedEmergencies } from '../services/alertAudience.js';
+import { toWatcherEvidence, uploadPhoto, uploadSound } from '../services/evidenceService.js';
+import { endAllAlarms, turnAlarmsSilent } from '../services/alarmEndService.js';
+import { restoreTripAfterEmergency } from '../services/duressViewService.js';
 
 const translateLocation = (str) => {
     if (!str) return '';
@@ -147,36 +149,26 @@ export const resolveEmergency = async (req, res, next) => {
         const { emergencyId, pin, pinCode } = req.body;
         const pinToVerify = String(pin || pinCode || '').trim();
 
-        let emergency;
-        if (emergencyId) {
-            emergency = await Emergency.findOne({ _id: emergencyId, user: req.user._id, status: 'ACTIVE' });
-        }
-        if (!emergency) {
-            emergency = await Emergency.findOne({ user: req.user._id, status: 'ACTIVE' }).sort({ createdAt: -1 });
-        }
-
         // A PIN is always required. Without this, any request would cancel a live alert.
-        const user = await loadUserWithPins(req.user._id);
-        const pinResult = await checkAlarmPin(user, pinToVerify);
-        if (!pinResult) {
-            return res.status(400).json({ message: INCORRECT_PIN_MESSAGE });
-        }
+        const { refusal, result: pinResult, settle } = await enterPin(req.user._id, pinToVerify);
+        if (refusal) return res.status(refusal.status).json(refusal.body);
 
-        // Both PINs send this same reply, so the screen cannot tell them apart.
-        const sendResolvedReply = () =>
+        // Both PINs send this same reply after the same time, so the screen cannot tell them apart.
+        const sendResolvedReply = async (alarm) => {
+            await settle();
             res.json({
                 success: true,
                 message: 'Emergency resolved successfully.',
-                emergencyId: emergency?._id || emergencyId,
+                emergencyId: alarm?._id || emergencyId,
             });
+        };
 
+        const io = getIO();
         if (pinResult === 'DURESS') {
-            if (emergency) {
-                // Stays ACTIVE, so guardians still see it after a reload.
-                emergency.alertType = 'SILENT_DURESS';
-                emergency.severity = 'CRITICAL';
-                await emergency.save();
-            } else {
+            // They stay ACTIVE, so guardians still see them after a reload.
+            const { alarms } = await turnAlarmsSilent(req.user._id);
+            const [latest] = alarms;
+            if (!latest) {
                 // The SOS itself never reached us, so this PIN is the only call for help.
                 // Not awaited: the reply must be as quick as for the real PIN.
                 User.findById(req.user._id)
@@ -190,66 +182,40 @@ export const resolveEmergency = async (req, res, next) => {
                     )
                     .catch((error) => console.error('[Duress SOS Error]', error));
             }
-            emitToOthers(getIO(), req.user._id, 'EMERGENCY_DURESS_ESCALATED', {
-                emergencyId: emergency?._id || emergencyId,
-                tripId: emergency?.trip,
+            emitToWatchers(io, req.user._id, 'EMERGENCY_DURESS_ESCALATED', {
+                emergencyId: latest?._id || emergencyId,
+                emergencyIds: alarms.map(({ _id }) => _id),
+                tripId: latest?.trip,
                 userId: req.user._id,
                 commuterId: req.user._id,
                 message: `🚨 COVERT DURESS ALERT: ${req.user.name} entered silent duress PIN under potential coercion.`,
                 escalatedAt: new Date().toISOString(),
             });
-            return sendResolvedReply();
+            return sendResolvedReply(latest);
         }
 
-        if (emergency) {
-            emergency.status = 'RESOLVED';
-            emergency.resolvedAt = new Date();
-            await emergency.save();
-
-            if (emergency.trip) {
-                const trip = await Trip.findById(emergency.trip);
-                if (trip && (trip.status === 'EMERGENCY' || trip.status === 'DURESS')) {
-                    restoreTripAfterEmergency(trip);
-                    await trip.save();
-                }
-            }
-
-            // Also mark all related Notification records as resolved
-            await Notification.updateMany(
-                {
-                    $or: [
-                        ...(emergency.trip ? [{ tripId: emergency.trip }] : []),
-                        { senderId: emergency.user },
-                    ],
-                    resolvedAt: { $exists: false },
-                },
-                { $set: { resolvedAt: new Date(), isRead: true } }
-            );
-        }
-
-        const io = getIO();
-        io.emit('EMERGENCY_RESOLVED', {
-            emergencyIds: emergency ? [emergency._id] : [],
-            emergencyId: emergency?._id || emergencyId,
-            tripId: emergency?.trip,
+        const { alarms, rides, resolvedAt } = await endAllAlarms(req.user._id);
+        const [latest] = alarms;
+        emitToCircle(io, req.user._id, 'EMERGENCY_RESOLVED', {
+            emergencyIds: alarms.map(({ _id }) => _id),
+            emergencyId: latest?._id || emergencyId,
+            tripId: latest?.trip,
             userId: req.user._id,
-            resolvedAt: new Date().toISOString(),
+            resolvedAt: resolvedAt.toISOString(),
             message: `${req.user.name} has resolved/canceled the emergency.`,
         });
-
-        if (emergency?.trip) {
-            io.emit('TRIP_STATUS_UPDATED', {
-                tripId: emergency.trip,
-                status: 'ACTIVE',
-            });
+        for (const ride of rides) {
+            emitToCircle(io, req.user._id, 'TRIP_STATUS_UPDATED', { tripId: ride._id, status: ride.status });
         }
 
-        return sendResolvedReply();
+        return sendResolvedReply(latest);
     } catch (error) {
         console.error('[Resolve Emergency Error]', error);
         next(error);
     }
 };
+
+const NOT_ALLOWED_MESSAGE = 'You are not allowed to do this for this person.';
 
 // @desc Resolve a monitored emergency or warning from the guardian notification panel
 // @route PUT /api/emergency/:id/resolve
@@ -262,12 +228,16 @@ export const resolveMonitoredEmergency = async (req, res, next) => {
         if (!emergency && mongoose.isValidObjectId(id)) {
             const notif = await Notification.findById(id);
             if (notif) {
+                if (!(await isWatcher(req.user, notif.senderId))) {
+                    return res.status(403).json({ message: NOT_ALLOWED_MESSAGE });
+                }
+
                 notif.resolvedAt = new Date();
                 notif.isRead = true;
                 await notif.save();
 
                 const io = getIO();
-                io.emit('EMERGENCY_RESOLVED', {
+                emitToCircle(io, notif.senderId, 'EMERGENCY_RESOLVED', {
                     emergencyIds: [notif._id],
                     emergencyId: notif._id,
                     tripId: notif.tripId,
@@ -283,17 +253,8 @@ export const resolveMonitoredEmergency = async (req, res, next) => {
 
         if (!emergency) return res.status(404).json({ message: 'Emergency alert not found.' });
 
-        const isResponseRole = ['guardian', 'operator', 'admin'].includes(req.user.role);
-        const isAssignedGuardian = req.user.guardians?.some(
-            (guardian) => String(guardian.user?._id || guardian.user) === String(emergency.user)
-        );
-        const assignedByAlertUser = await User.exists({
-            _id: emergency.user,
-            'guardians.email': req.user.email,
-        });
-
-        if (!isResponseRole && !isAssignedGuardian && !assignedByAlertUser) {
-            return res.status(403).json({ message: 'You are not authorized to resolve this emergency alert.' });
+        if (!(await isWatcher(req.user, emergency.user))) {
+            return res.status(403).json({ message: NOT_ALLOWED_MESSAGE });
         }
 
         emergency.status = 'RESOLVED';
@@ -321,7 +282,7 @@ export const resolveMonitoredEmergency = async (req, res, next) => {
         );
 
         const io = getIO();
-        io.emit('EMERGENCY_RESOLVED', {
+        emitToCircle(io, emergency.user, 'EMERGENCY_RESOLVED', {
             emergencyIds: [emergency._id],
             emergencyId: emergency._id,
             tripId: emergency.trip,
@@ -332,7 +293,7 @@ export const resolveMonitoredEmergency = async (req, res, next) => {
         });
 
         if (emergency.trip) {
-            io.emit('TRIP_STATUS_UPDATED', {
+            emitToCircle(io, emergency.user, 'TRIP_STATUS_UPDATED', {
                 tripId: emergency.trip,
                 status: 'ACTIVE',
             });
@@ -351,46 +312,7 @@ export const getEmergencies = async (req, res, next) => {
     try {
         const currentUser = req.user;
 
-        // 1. Emails of guardians assigned by currentUser
-        const myGuardianEmails = (currentUser?.guardians || [])
-            .map((g) => g.email)
-            .filter(Boolean);
-
-        // 2. User IDs of users who assigned currentUser as their guardian
-        const usersWhoAssignedMe = await User.find({
-            'guardians.email': { $regex: new RegExp(`^${currentUser.email.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')}$`, 'i') },
-        }).select('_id');
-
-        const usersWhoAssignedMeIds = usersWhoAssignedMe.map((u) => u._id);
-
-        // 3. User IDs of currentUser's assigned guardians
-        let myGuardianUserIds = [];
-        if (myGuardianEmails.length > 0) {
-            const emailRegexes = myGuardianEmails.map((e) => new RegExp(`^${e.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')}$`, 'i'));
-            const guardianUsers = await User.find({ email: { $in: emailRegexes } }).select('_id');
-            myGuardianUserIds = guardianUsers.map((u) => u._id);
-        }
-
-        const relatedUserIds = Array.from(new Set([...usersWhoAssignedMeIds.map(id => id.toString()), ...myGuardianUserIds.map(id => id.toString())]));
-
-        let query = {};
-
-        if (currentUser?.role === 'commuter') {
-            // Commuters see emergencies triggered by:
-            // - Users who assigned currentUser as their guardian
-            // - Assigned guardians of currentUser
-            if (relatedUserIds.length === 0) {
-                return res.json([]);
-            }
-            query = { user: { $in: relatedUserIds } };
-        } else if (currentUser?.role === 'guardian') {
-            if (relatedUserIds.length > 0) {
-                query = { user: { $in: relatedUserIds } };
-            }
-        }
-        // Operators and Admins see all emergency alerts (query = {})
-
-        const emergencies = await Emergency.find(query)
+        const emergencies = await Emergency.find(await watchedEmergencies(currentUser))
             .populate('user', 'name email phone avatarUrl')
             .populate('trip', 'trackingToken vehicleType numberPlate destination')
             .sort({ createdAt: -1 })
@@ -419,6 +341,8 @@ export const getEmergencies = async (req, res, next) => {
                     ? '🚨 Route Deviation Detected'
                     : e.alertType === 'UNEXPECTED_STOP'
                         ? '🚨 Unexpected Stop Detected'
+                        : e.alertType === 'BATTERY_CRITICAL'
+                        ? '🚨 Phone Battery Almost Empty'
                         : '🚨 Emergency Alert',
             message: e.status === 'RESOLVED'
                 ? e.alertType === 'SILENT_DURESS'
@@ -430,6 +354,8 @@ export const getEmergencies = async (req, res, next) => {
                         ? `${e.user?.name || 'Commuter'} deviated from their planned route.${tripSummary}`
                         : e.alertType === 'UNEXPECTED_STOP'
                             ? `${e.user?.name || 'Commuter'} has been stationary unexpectedly.${tripSummary}`
+                            : e.alertType === 'BATTERY_CRITICAL'
+                            ? `The phone battery of ${e.user?.name || 'Commuter'} is almost empty.${tripSummary}`
                             : `${e.user?.name || 'Commuter'} activated CRITICAL PANIC mode.${tripSummary}`,
             user: {
                 id: e.user?._id,
@@ -453,265 +379,147 @@ export const getEmergencies = async (req, res, next) => {
     }
 };
 
-// Helper to resolve either an Emergency record or a Trip session by ID
-const resolveEmergencyOrTrip = async (id) => {
-    if (!id || !mongoose.isValidObjectId(id)) return { emergency: null, trip: null };
-    let emergency = await Emergency.findOne({
-        $or: [{ _id: id }, { trip: id }],
-    }).populate('user', 'name email phone avatarUrl').sort({ createdAt: -1 });
-
-    let trip = null;
-    if (emergency?.trip) {
-        trip = await Trip.findById(emergency.trip);
-    } else {
-        trip = await Trip.findById(id).populate('user', 'name email phone avatarUrl');
-    }
-    return { emergency, trip };
+// Finds an alarm by its own id or by the id of its ride.
+const findAlarm = async (id) => {
+    if (!mongoose.isValidObjectId(id)) return {};
+    const emergency = await Emergency.findOne({ $or: [{ _id: id }, { trip: id }] }).sort({ createdAt: -1 });
+    const trip = await Trip.findById(emergency?.trip || id);
+    return { emergency, trip, ownerId: emergency?.user || trip?.user };
 };
 
+/** Finds the alarm, or answers the request itself when it is not there or not this person's to touch. */
+const findAlarmFor = async (req, res, mayTouch) => {
+    const alarm = await findAlarm(req.params.id);
+    if (!alarm.ownerId) {
+        res.status(404).json({ message: 'Emergency session or trip not found.' });
+        return null;
+    }
+    if (!(await mayTouch(req.user, alarm.ownerId))) {
+        res.status(403).json({ message: NOT_ALLOWED_MESSAGE });
+        return null;
+    }
+    return alarm;
+};
+
+const isOwner = (user, ownerId) => String(user._id) === String(ownerId);
+
+const saveEvidence = async ({ emergency, trip, ownerId }, list, file, captureStatus) => {
+    for (const record of [emergency, trip].filter(Boolean)) {
+        record.evidence[list].push(file);
+        record.evidence.totalSizeBytes = (record.evidence.totalSizeBytes || 0) + file.sizeBytes;
+        record.evidence.captureStatus = captureStatus;
+        await record.save();
+    }
+    const { evidence } = emergency || trip;
+    try {
+        emitToWatchers(getIO(), ownerId, 'EVIDENCE_CAPTURED', {
+            emergencyId: emergency?._id || trip._id,
+            tripId: trip?._id || emergency?.trip,
+            userId: ownerId,
+            type: list === 'photos' ? 'PHOTO' : 'AUDIO',
+            evidence: toWatcherEvidence(evidence),
+        });
+    } catch (error) {
+        console.warn('[Socket Evidence Broadcast Warning]', error.message);
+    }
+    return evidence;
+};
+
+// The phone that records gets no link back: whoever holds it must not see what was recorded.
+
 // @desc    Upload captured silent photo burst frame to emergency evidence locker
-// @route   POST /api/emergency/:id/evidence/photo
+// @route   POST /api/emergency/:id/evidence/photo (or /api/trips/:id/evidence/photo)
 export const uploadEmergencyPhoto = async (req, res, next) => {
     try {
-        const { id } = req.params;
-        const { image, sequenceIndex, sizeBytes } = req.body;
+        const { image, sequenceIndex } = req.body;
+        if (!image) return res.status(400).json({ message: 'No photo data provided.' });
 
-        if (!image) {
-            return res.status(400).json({ message: 'No photo data provided.' });
-        }
+        const alarm = await findAlarmFor(req, res, isOwner);
+        if (!alarm) return undefined;
 
-        const { emergency, trip } = await resolveEmergencyOrTrip(id);
-        if (!emergency && !trip) {
-            return res.status(404).json({ message: 'Emergency session or trip not found.' });
-        }
+        const photo = { ...(await uploadPhoto(image)), sequenceIndex: Number(sequenceIndex) || 0 };
+        const evidence = await saveEvidence(alarm, 'photos', photo, 'CAPTURING');
 
-        // Upload compressed photo to dedicated secure evidence locker folder
-        const uploadResponse = await cloudinary.uploader.upload(image, {
-            folder: 'pathprohori_evidence/photos',
-            resource_type: 'image',
-        });
-
-        const photoObj = {
-            url: uploadResponse.secure_url,
-            public_id: uploadResponse.public_id,
-            capturedAt: new Date(),
-            sizeBytes: sizeBytes || uploadResponse.bytes || 0,
-            sequenceIndex: Number(sequenceIndex) || 0,
-        };
-
-        if (emergency) {
-            if (!emergency.evidence) {
-                emergency.evidence = { photos: [], audioClips: [], captureStatus: 'CAPTURING', totalSizeBytes: 0 };
-            }
-            emergency.evidence.photos.push(photoObj);
-            emergency.evidence.totalSizeBytes = (emergency.evidence.totalSizeBytes || 0) + (photoObj.sizeBytes || 0);
-            emergency.evidence.captureStatus = 'CAPTURING';
-            await emergency.save();
-        }
-
-        if (trip) {
-            if (!trip.evidence) {
-                trip.evidence = { photos: [], audioClips: [], captureStatus: 'CAPTURING', totalSizeBytes: 0 };
-            }
-            trip.evidence.photos.push(photoObj);
-            trip.evidence.totalSizeBytes = (trip.evidence.totalSizeBytes || 0) + (photoObj.sizeBytes || 0);
-            trip.evidence.captureStatus = 'CAPTURING';
-            await trip.save();
-        }
-
-        // Broadcast real-time evidence update to guardians & operators
-        try {
-            const io = getIO();
-            const payload = {
-                emergencyId: emergency?._id || trip?._id,
-                tripId: trip?._id || emergency?.trip,
-                userId: emergency?.user || trip?.user,
-                type: 'PHOTO',
-                photo: photoObj,
-                evidence: emergency?.evidence || trip?.evidence,
-            };
-            io.emit('EVIDENCE_CAPTURED', payload);
-            if (trip?._id) {
-                io.to(`trip_${trip._id}`).emit('EVIDENCE_CAPTURED', payload);
-            }
-        } catch (socketErr) {
-            console.warn('[Socket Evidence Broadcast Warning]', socketErr.message);
-        }
-
-        const activeEvidence = emergency?.evidence || trip?.evidence;
         return res.status(201).json({
             success: true,
             message: 'Evidence photo saved to secure locker.',
-            photo: photoObj,
-            totalPhotos: activeEvidence.photos.length,
-            totalSizeBytes: activeEvidence.totalSizeBytes,
+            photo: { capturedAt: photo.capturedAt, sequenceIndex: photo.sequenceIndex },
+            totalPhotos: evidence.photos.length,
         });
     } catch (error) {
         console.error('[Upload Emergency Photo Error]', error);
-        next(error);
+        return next(error);
     }
 };
 
 // @desc    Upload captured silent ambient audio clip to emergency evidence locker
-// @route   POST /api/emergency/:id/evidence/audio
+// @route   POST /api/emergency/:id/evidence/audio (or /api/trips/:id/evidence/audio)
 export const uploadEmergencyAudio = async (req, res, next) => {
     try {
-        const { id } = req.params;
-        const { audio, durationSec, sizeBytes } = req.body;
+        const { audio, durationSec } = req.body;
+        if (!audio) return res.status(400).json({ message: 'No audio data provided.' });
 
-        if (!audio) {
-            return res.status(400).json({ message: 'No audio data provided.' });
-        }
+        const alarm = await findAlarmFor(req, res, isOwner);
+        if (!alarm) return undefined;
 
-        const { emergency, trip } = await resolveEmergencyOrTrip(id);
-        if (!emergency && !trip) {
-            return res.status(404).json({ message: 'Emergency session or trip not found.' });
-        }
+        // Cloudinary takes sound only as a video file.
+        const data = String(audio).replace(
+            /^data:audio\/[a-zA-Z0-9.-]+(;codecs=[^;]+)?;base64,/i,
+            'data:video/webm;base64,'
+        );
+        const clip = { ...(await uploadSound(data)), durationSec: Number(durationSec) || 5 };
+        const evidence = await saveEvidence(alarm, 'audioClips', clip, 'COMPLETED');
 
-        let formattedAudio = audio;
-        if (typeof formattedAudio === 'string' && formattedAudio.startsWith('data:')) {
-            formattedAudio = formattedAudio.replace(
-                /^data:audio\/[a-zA-Z0-9.-]+(;codecs=[^;]+)?;base64,/i,
-                'data:video/webm;base64,'
-            );
-        }
-
-        const uploadResponse = await cloudinary.uploader.upload(formattedAudio, {
-            folder: 'pathprohori_evidence/audio',
-            resource_type: 'video',
-        });
-
-        const audioObj = {
-            url: uploadResponse.secure_url,
-            public_id: uploadResponse.public_id,
-            capturedAt: new Date(),
-            durationSec: Number(durationSec) || 5,
-            sizeBytes: sizeBytes || uploadResponse.bytes || 0,
-        };
-
-        if (emergency) {
-            if (!emergency.evidence) {
-                emergency.evidence = { photos: [], audioClips: [], captureStatus: 'CAPTURING', totalSizeBytes: 0 };
-            }
-            emergency.evidence.audioClips.push(audioObj);
-            emergency.evidence.totalSizeBytes = (emergency.evidence.totalSizeBytes || 0) + (audioObj.sizeBytes || 0);
-            emergency.evidence.captureStatus = 'COMPLETED';
-            await emergency.save();
-        }
-
-        if (trip) {
-            if (!trip.evidence) {
-                trip.evidence = { photos: [], audioClips: [], captureStatus: 'CAPTURING', totalSizeBytes: 0 };
-            }
-            trip.evidence.audioClips.push(audioObj);
-            trip.evidence.totalSizeBytes = (trip.evidence.totalSizeBytes || 0) + (audioObj.sizeBytes || 0);
-            trip.evidence.captureStatus = 'COMPLETED';
-            await trip.save();
-        }
-
-        try {
-            const io = getIO();
-            const payload = {
-                emergencyId: emergency?._id || trip?._id,
-                tripId: trip?._id || emergency?.trip,
-                userId: emergency?.user || trip?.user,
-                type: 'AUDIO',
-                audioClip: audioObj,
-                evidence: emergency?.evidence || trip?.evidence,
-            };
-            io.emit('EVIDENCE_CAPTURED', payload);
-            if (trip?._id) {
-                io.to(`trip_${trip._id}`).emit('EVIDENCE_CAPTURED', payload);
-            }
-        } catch (socketErr) {
-            console.warn('[Socket Evidence Broadcast Warning]', socketErr.message);
-        }
-
-        const activeEvidence = emergency?.evidence || trip?.evidence;
         return res.status(201).json({
             success: true,
             message: 'Evidence audio clip saved to secure locker.',
-            audioClip: audioObj,
-            totalAudioClips: activeEvidence.audioClips.length,
-            totalSizeBytes: activeEvidence.totalSizeBytes,
+            audioClip: { capturedAt: clip.capturedAt, durationSec: clip.durationSec },
+            totalAudioClips: evidence.audioClips.length,
         });
     } catch (error) {
         console.error('[Upload Emergency Audio Error]', error);
-        next(error);
+        return next(error);
     }
 };
 
 // @desc    Retrieve Evidence Locker for an emergency or trip
-// @route   GET /api/emergency/:id/evidence
+// @route   GET /api/emergency/:id/evidence (or /api/trips/:id/evidence)
 export const getEmergencyEvidence = async (req, res, next) => {
     try {
-        const { id } = req.params;
-        const { emergency, trip } = await resolveEmergencyOrTrip(id);
+        const alarm = await findAlarmFor(req, res, isWatcher);
+        if (!alarm) return undefined;
 
-        if (!emergency && !trip) {
-            return res.status(404).json({ message: 'Emergency session or trip not found.' });
-        }
-
-        const evidence = (emergency?.evidence?.photos?.length || emergency?.evidence?.audioClips?.length)
-            ? emergency.evidence
-            : (trip?.evidence?.photos?.length || trip?.evidence?.audioClips?.length)
-            ? trip.evidence
-            : emergency?.evidence || trip?.evidence || {
-                photos: [],
-                audioClips: [],
-                captureStatus: 'PENDING',
-                totalSizeBytes: 0,
-            };
+        const { emergency, trip } = alarm;
+        const hasFiles = (record) => record?.evidence?.photos?.length || record?.evidence?.audioClips?.length;
+        const { evidence } = [emergency, trip].find(hasFiles) || emergency || trip;
 
         return res.json({
             success: true,
             emergencyId: emergency?._id || trip?._id,
             tripId: trip?._id || emergency?.trip,
-            user: emergency?.user || trip?.user,
             status: emergency?.status || trip?.status,
-            evidence,
+            evidence: toWatcherEvidence(evidence),
         });
     } catch (error) {
         console.error('[Get Emergency Evidence Error]', error);
-        next(error);
+        return next(error);
     }
 };
 
 // @desc    Update evidence capture status
-// @route   PUT /api/emergency/:id/evidence/status
+// @route   PUT /api/emergency/:id/evidence/status (or /api/trips/:id/evidence/status)
 export const updateEvidenceStatus = async (req, res, next) => {
     try {
-        const { id } = req.params;
-        const { status } = req.body;
+        const alarm = await findAlarmFor(req, res, isOwner);
+        if (!alarm) return undefined;
 
-        const { emergency, trip } = await resolveEmergencyOrTrip(id);
-        if (!emergency && !trip) {
-            return res.status(404).json({ message: 'Emergency session or trip not found.' });
+        for (const record of [alarm.emergency, alarm.trip].filter(Boolean)) {
+            record.evidence.captureStatus = req.body.status || record.evidence.captureStatus;
+            await record.save();
         }
-
-        if (emergency) {
-            if (!emergency.evidence) {
-                emergency.evidence = { photos: [], audioClips: [], captureStatus: status || 'PARTIAL', totalSizeBytes: 0 };
-            } else {
-                emergency.evidence.captureStatus = status || emergency.evidence.captureStatus;
-            }
-            await emergency.save();
-        }
-
-        if (trip) {
-            if (!trip.evidence) {
-                trip.evidence = { photos: [], audioClips: [], captureStatus: status || 'PARTIAL', totalSizeBytes: 0 };
-            } else {
-                trip.evidence.captureStatus = status || trip.evidence.captureStatus;
-            }
-            await trip.save();
-        }
-
-        const activeEvidence = emergency?.evidence || trip?.evidence;
-        return res.json({ success: true, evidence: activeEvidence });
+        return res.json({ success: true });
     } catch (error) {
         console.error('[Update Evidence Status Error]', error);
-        next(error);
+        return next(error);
     }
 };
-

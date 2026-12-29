@@ -5,6 +5,7 @@ import { Incident } from '../models/Incident.js';
 import Notification from '../models/Notification.js';
 import { Emergency } from '../models/Emergency.js';
 import { deleteCloudinaryImage } from '../config/cloudinary.js';
+import { deleteEvidenceFiles } from './evidenceService.js';
 
 // Auto-Purge Expired Incidents & Delete Associated Cloudinary Images
 export const purgeExpiredIncidents = async () => {
@@ -31,7 +32,7 @@ export const purgeExpiredIncidents = async () => {
         }
 
         await Incident.findByIdAndDelete(incident._id);
-        console.log(`[Incident Expiration Purge] Purged incident '${incident.title}' (ID: ${incident._id}) and associated Cloudinary assets.`);
+        console.log(`[Incident Expiration Purge] Purged incident ${incident._id} and associated Cloudinary assets.`);
       }
     }
   } catch (error) {
@@ -45,7 +46,11 @@ export const purgeExpiredTrips = async () => {
     const now = new Date();
     const fortyEightHoursAgo = new Date(now.getTime() - 48 * 60 * 60 * 1000);
 
+    // A ride with an open alarm is still needed by the people who help.
+    const openAlarmTrips = await Emergency.distinct('trip', { status: 'ACTIVE' });
     const expiredTrips = await Trip.find({
+      _id: { $nin: openAlarmTrips.filter(Boolean) },
+      status: { $nin: ['EMERGENCY', 'DURESS'] },
       $or: [
         { expiresAt: { $lte: now } },
         { createdAt: { $lt: fortyEightHoursAgo } },
@@ -58,18 +63,14 @@ export const purgeExpiredTrips = async () => {
     }
 
     const tripIds = expiredTrips.map((t) => t._id);
+    // A closed alarm is kept for 7 days and shows the same files. They are deleted with it.
+    const kept = new Set((await Emergency.distinct('trip', { trip: { $in: tripIds } })).map(String));
 
     for (const trip of expiredTrips) {
       if (trip.photoUrl) {
         await deleteCloudinaryImage(trip.photoUrl).catch(() => {});
       }
-      if (Array.isArray(trip.evidence?.photos)) {
-        for (const photo of trip.evidence.photos) {
-          if (photo?.url) {
-            await deleteCloudinaryImage(photo.url).catch(() => {});
-          }
-        }
-      }
+      if (!kept.has(String(trip._id))) await deleteEvidenceFiles(trip.evidence);
     }
 
     const logResult = await LocationLog.deleteMany({ trip: { $in: tripIds } });
@@ -116,13 +117,7 @@ export const purgeExpiredNotificationsAndEmergencies = async () => {
     });
 
     for (const emg of expiredEmergencies) {
-      if (Array.isArray(emg.evidence?.photos)) {
-        for (const photo of emg.evidence.photos) {
-          if (photo?.url) {
-            await deleteCloudinaryImage(photo.url).catch(() => {});
-          }
-        }
-      }
+      await deleteEvidenceFiles(emg.evidence);
     }
 
     let deletedEmergencies = 0;

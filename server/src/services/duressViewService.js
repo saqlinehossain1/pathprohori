@@ -14,8 +14,12 @@ export const visibleActiveTripFilter = (userId) => ({
   ],
 });
 
+const RIDE_KEPT_MS = 48 * 60 * 60 * 1000;
+
+// A ride with an open duress alarm is kept longer, but the phone stops showing it when any other ride would be gone.
 export const visibleHistoryFilter = (userId) => ({
   user: userId,
+  createdAt: { $gte: new Date(Date.now() - RIDE_KEPT_MS) },
   $or: [{ status: 'COMPLETED' }, { status: 'DURESS', duressView: 'COMPLETED' }],
 });
 
@@ -30,14 +34,25 @@ export const toOwnerTrip = (trip) => {
     delete view.emergencySource;
     if (view.status === 'COMPLETED') {
       view.completedAt = view.completedAt || view.duressTriggeredAt;
+      view.expiresAt = view.completedAt && new Date(new Date(view.completedAt).getTime() + RIDE_KEPT_MS);
       view.trackingActive = false;
       view.safetyStatus = 'SAFE';
     }
   }
+  // Whoever holds this phone must not see what it recorded. Guardians get it from the alarm.
+  delete view.evidence;
   delete view.duressView;
   delete view.duressTriggeredAt;
   delete view.duressLastLocation;
   return view;
+};
+
+// Anyone with a shared link can read these, so a duress alarm looks like any other alarm.
+export const publicTripStatus = (trip) => (trip.status === 'DURESS' ? 'EMERGENCY' : trip.status);
+
+export const publicTrackingMode = (trip) => {
+  if (publicTripStatus(trip) === 'EMERGENCY') return 'EMERGENCY';
+  return trip.safetyStatus === 'UNSAFE' ? 'UNSAFE' : 'NORMAL';
 };
 
 // True while a recent duress alert is still open. Anything done on the commuter's phone
@@ -54,11 +69,6 @@ export const hasOpenDuressAlert = async (userId) => {
     }),
   ]);
   return Boolean(trip || emergency);
-};
-
-// Sends to everyone except the commuter's own devices.
-export const emitToOthers = (io, userId, event, payload) => {
-  io.except(`user_${userId}`).emit(event, payload);
 };
 
 // Puts a trip back once its emergency is resolved. One the commuter believes is finished

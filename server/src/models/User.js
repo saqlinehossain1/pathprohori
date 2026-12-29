@@ -29,18 +29,27 @@ const userSchema = new mongoose.Schema(
       enum: ['commuter', 'guardian', 'operator', 'admin'],
       default: 'commuter',
     },
+    // Empty until the person chooses one. The voice alarm is off until then.
     emergencyPhrase: {
       type: String,
-      default: 'Lavender Moonlight',
+      default: '',
     },
+    // Tokens made before this moment no longer work: the person signed out everywhere.
+    signInsFrom: Date,
+    // The two old PIN fields, read only until movePins.js has moved them. Nobody gets a default PIN.
     duressPin: {
       type: String,
-      default: '9999',
+      select: false,
     },
     safetyPin: {
       type: String,
-      default: '1234',
+      select: false,
     },
+    // Wrong tries, counted by tryLimit.js.
+    pinTries: { type: Number, select: false },
+    pinBlockedUntil: { type: Date, select: false },
+    passwordTries: { type: Number, select: false },
+    passwordBlockedUntil: { type: Date, select: false },
     // Dual-PIN Silent Duress Deactivation: genuine alarm deactivation PIN.
     normalPin: {
       type: String,
@@ -84,6 +93,8 @@ const userSchema = new mongoose.Schema(
         auth: String,
       },
     },
+    // One for each phone or browser. pushSubscription above holds the only one from before.
+    pushSubscriptions: [{ endpoint: String, keys: { p256dh: String, auth: String }, _id: false }],
     safetyStatus: {
       type: String,
       enum: ['SAFE', 'UNSAFE'],
@@ -122,18 +133,6 @@ userSchema.pre('save', async function (next) {
 // Compare password helper
 userSchema.methods.matchPassword = async function (enteredPassword) {
   return await bcrypt.compare(enteredPassword, this.password);
-};
-
-// Compare the genuine alarm deactivation PIN (requires normalPin to be explicitly selected)
-userSchema.methods.matchNormalPin = async function (enteredPin) {
-  if (!this.normalPin || !enteredPin) return false;
-  return await bcrypt.compare(String(enteredPin), this.normalPin);
-};
-
-// Compare the secret silent-duress PIN (requires fakePin to be explicitly selected)
-userSchema.methods.matchFakePin = async function (enteredPin) {
-  if (!this.fakePin || !enteredPin) return false;
-  return await bcrypt.compare(String(enteredPin), this.fakePin);
 };
 
 export const User = mongoose.model('User', userSchema);

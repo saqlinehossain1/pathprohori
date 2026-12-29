@@ -4,150 +4,173 @@ import { Trip } from '../models/Trip.js';
 import { User } from '../models/User.js';
 import Notification from '../models/Notification.js';
 
+const EARTH_RADIUS_METERS = 6371000;
 const toRadians = (value) => (value * Math.PI) / 180;
 const distanceMeters = (first, second) => {
-  const earthRadius = 6371000;
   const dLat = toRadians(second.lat - first.lat);
   const dLng = toRadians(second.lng - first.lng);
   const a = Math.sin(dLat / 2) ** 2
     + Math.cos(toRadians(first.lat)) * Math.cos(toRadians(second.lat)) * Math.sin(dLng / 2) ** 2;
-  return earthRadius * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return EARTH_RADIUS_METERS * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 };
 
+const HAZARD_DISTANCE_METERS = 100;
+// No zone is larger than this (SafetyZone model).
+const LARGEST_ZONE_METERS = 50000;
+const ZONE_PAUSE_MS = 15 * 60 * 1000;
+// After someone marks themselves safe, a danger nearby does not take it back at once.
+const MANUAL_SAFE_MS = 60 * 1000;
+
+const within = (coords, meters) => ({
+  $geoWithin: { $centerSphere: [[coords.lng, coords.lat], meters / EARTH_RADIUS_METERS] },
+});
+const isNow = (now) => ({ $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] });
+const plain = (states) => (states || []).map((state) => (typeof state.toObject === 'function' ? state.toObject() : { ...state }));
+
+/** Guardians, operators and admins, with a way to warn them. Looked up only when there is something to say. */
+const findPeople = async (trip) => {
+  const [user, staff] = await Promise.all([
+    User.findById(trip.user)
+      .select('name phone guardians safetyStatus safetyStatusChangedAt')
+      .populate('guardians.user', 'name email phone'),
+    User.find({ role: { $in: ['operator', 'admin'] }, _id: { $ne: trip.user } }).select('_id'),
+  ]);
+  const ids = [...(user?.guardians || []).map((guardian) => guardian.user?._id), ...staff.map(({ _id }) => _id)].filter(Boolean);
+  return { user, recipients: [...new Map(ids.map((id) => [String(id), id])).values()] };
+};
+
+/** Checks one new position of a ride against safety zones and confirmed dangers. */
 export const evaluateTripZones = async (trip, coords, io) => {
   if (!coords || !Number.isFinite(coords.lat) || !Number.isFinite(coords.lng)) return;
   const now = new Date();
+  let people;
+  const getPeople = () => (people ||= findPeople(trip));
+  const change = {};
+  const markUnsafe = () =>
+    Object.assign(change, {
+      safetyStatus: 'UNSAFE',
+      safetyStatusChangedAt: now,
+      safetyStatusChangedBy: trip.user,
+      safetyStatusLocation: coords,
+    });
 
-  const user = await User.findById(trip.user).select('name guardians').populate('guardians.user', 'name email phone');
-  const guardianRecipients = (user?.guardians || []).map((guardian) => guardian.user?._id).filter(Boolean);
-  const operatorRecipients = await User.find({
-    role: { $in: ['operator', 'admin'] },
-    _id: { $ne: trip.user },
-  }).select('_id');
-  const recipients = [...new Map(
-    [...guardianRecipients, ...operatorRecipients.map((operator) => operator._id)]
-      .map((recipientId) => [String(recipientId), recipientId])
-  ).values()];
-
-  // 1. SafetyZone Geofencing Evaluation
+  // 1. Safety zones: near enough to be inside, or left just now.
+  const zoneStates = plain(trip.zoneStates);
   const zones = await SafetyZone.find({
     enabled: true,
     verificationStatus: 'VERIFIED',
     activeFrom: { $lte: now },
-    $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
+    $and: [
+      isNow(now),
+      {
+        $or: [
+          { center: within(coords, LARGEST_ZONE_METERS) },
+          { _id: { $in: zoneStates.filter(({ inside }) => inside).map(({ zone }) => zone) } },
+        ],
+      },
+    ],
   });
 
-  if (zones.length) {
-    const zoneStates = trip.zoneStates || [];
+  for (const zone of zones) {
+    const [longitude, latitude] = zone.center.coordinates;
+    const inside = distanceMeters(coords, { lat: latitude, lng: longitude }) <= zone.radiusMeters;
+    const known = zoneStates.find((item) => String(item.zone) === String(zone._id));
+    if (Boolean(known?.inside) === inside) continue;
+    const state = known || { zone: zone._id };
+    if (!known) zoneStates.push(state);
+    state.inside = inside;
+    change.zoneStates = zoneStates;
+    if (state.lastAlertAt && now - new Date(state.lastAlertAt) <= ZONE_PAUSE_MS) continue;
 
-    for (const zone of zones) {
-      const [longitude, latitude] = zone.center.coordinates;
-      const inside = distanceMeters(coords, { lat: latitude, lng: longitude }) <= zone.radiusMeters;
-      const state = zoneStates.find((item) => String(item.zone) === String(zone._id));
-      const wasInside = Boolean(state?.inside);
-      if (state) state.inside = inside;
-      else zoneStates.push({ zone: zone._id, inside });
-
-      const entered = inside && !wasInside;
-      const exited = !inside && wasInside;
-      const cooldownElapsed = !state?.lastAlertAt || now.getTime() - new Date(state.lastAlertAt).getTime() > 15 * 60 * 1000;
-      if ((!entered && !exited) || !cooldownElapsed) continue;
-
-      if (entered) {
-        trip.safetyStatus = 'UNSAFE';
-        trip.safetyStatusChangedAt = now;
-        trip.safetyStatusChangedBy = trip.user;
-        trip.safetyStatusLocation = coords;
-      }
-      const alertType = entered ? 'ZONE_ENTRY' : 'ZONE_EXIT';
-      const payload = {
-        notificationId: `zone-${trip._id}-${zone._id}-${alertType}-${now.getTime()}`,
-        type: 'WARNING',
-        notificationType: alertType,
-        title: entered ? `Safety zone entered: ${zone.name}` : `Safety zone exited: ${zone.name}`,
-        commuterName: user?.name || 'Traveler',
-        senderName: user?.name || 'Traveler',
-        senderId: trip.user,
-        tripId: trip._id,
-        destination: trip.destination,
-        location: { latitude: coords.lat, longitude: coords.lng },
-        zone: { id: zone._id, name: zone.name, severity: zone.severity, zoneType: zone.zoneType },
-        safetyStatus: trip.safetyStatus,
-        audience: 'GUARDIANS_AND_OPERATORS',
-        timestamp: now,
-      };
-      await Promise.all(recipients.map((recipientId) => Notification.create({
-        recipientId,
-        senderId: trip.user,
-        tripId: trip._id,
-        type: 'WARNING',
-        notificationType: alertType,
-        title: payload.title,
-        commuterName: payload.commuterName,
-        senderName: payload.senderName,
-        destination: trip.destination,
-        location: payload.location,
-      })));
-      if (state) state.lastAlertAt = now;
-      if (io) recipients.forEach((recipientId) => io.to(`user_${recipientId}`).emit('SAFETY_WARNING', payload));
-    }
-    trip.zoneStates = zoneStates;
+    if (inside) markUnsafe();
+    // The first entry starts no pause, so that people also hear when the zone was left.
+    if (known) state.lastAlertAt = now;
+    const { user, recipients } = await getPeople();
+    const alertType = inside ? 'ZONE_ENTRY' : 'ZONE_EXIT';
+    const payload = {
+      type: 'WARNING',
+      notificationType: alertType,
+      title: inside ? `Safety zone entered: ${zone.name}` : `Safety zone exited: ${zone.name}`,
+      commuterName: user?.name || 'Traveler',
+      commuterPhone: user?.phone,
+      senderName: user?.name || 'Traveler',
+      senderId: trip.user,
+      tripId: trip._id,
+      destination: trip.destination,
+      location: { latitude: coords.lat, longitude: coords.lng },
+      zone: { id: zone._id, name: zone.name, severity: zone.severity, zoneType: zone.zoneType },
+      safetyStatus: change.safetyStatus || trip.safetyStatus,
+      audience: 'GUARDIANS_AND_OPERATORS',
+      timestamp: now,
+    };
+    const saved = await Promise.all(
+      recipients.map((recipientId) =>
+        Notification.create({
+          recipientId,
+          senderId: trip.user,
+          tripId: trip._id,
+          type: 'WARNING',
+          notificationType: alertType,
+          title: payload.title,
+          commuterName: payload.commuterName,
+          senderName: payload.senderName,
+          destination: trip.destination,
+          location: payload.location,
+        })
+      )
+    );
+    saved.forEach(({ _id, recipientId }) => io?.to(`user_${recipientId}`).emit('SAFETY_WARNING', { ...payload, notificationId: _id }));
   }
 
-  // 2. 100-meter Community-Verified High Alert Hazard Proximity Detection
+  // 2. Dangers within 100 metres. Only those that 10 people confirmed: one report alone warns nobody.
   try {
-    const verifiedHazards = await Incident.find({
-      $or: [
-        { isVerified: true },
-        { 'upvotes.9': { $exists: true } },
-      ],
+    const hazards = await Incident.find({
+      location: within(coords, HAZARD_DISTANCE_METERS),
       severity: { $in: ['High Alert', 'High Severity', 'Critical', 'Emergency'] },
-      $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
+      $and: [{ $or: [{ isVerified: true }, { 'upvotes.9': { $exists: true } }] }, isNow(now)],
     });
 
-    const hazardStates = trip.hazardStates || [];
+    const hazardStates = plain(trip.hazardStates);
+    const isHere = ({ hazard }) => hazards.some(({ _id }) => String(_id) === String(hazard));
+    for (const state of hazardStates) {
+      if (state.inside === isHere(state)) continue;
+      state.inside = isHere(state);
+      change.hazardStates = hazardStates;
+    }
+    for (const { _id } of hazards) {
+      if (hazardStates.some(({ hazard }) => String(hazard) === String(_id))) continue;
+      hazardStates.push({ hazard: _id, inside: true });
+      change.hazardStates = hazardStates;
+    }
 
-    for (const hazard of verifiedHazards) {
-      if (!hazard.location?.coordinates || hazard.location.coordinates.length < 2) continue;
-      const [longitude, latitude] = hazard.location.coordinates;
-      const distance = distanceMeters(coords, { lat: latitude, lng: longitude });
-      const isInside100m = distance <= 100; // 100 meters threshold as requested
+    const [hazard] = hazards;
+    if (hazard) {
+      const { user, recipients } = await getPeople();
+      const saidSafe = user?.safetyStatus === 'SAFE' && now - new Date(user.safetyStatusChangedAt || 0) < MANUAL_SAFE_MS;
+      const isUnsafe = (change.safetyStatus || trip.safetyStatus) === 'UNSAFE' && user?.safetyStatus === 'UNSAFE';
+      if (!saidSafe && !isUnsafe) {
+        const [longitude, latitude] = hazard.location.coordinates;
+        const distance = Math.round(distanceMeters(coords, { lat: latitude, lng: longitude }));
+        markUnsafe();
+        await User.updateOne(
+          { _id: trip.user },
+          {
+            $set: {
+              safetyStatus: 'UNSAFE',
+              safetyStatusChangedAt: now,
+              safetyStatusLocation: {
+                latitude: coords.lat,
+                longitude: coords.lng,
+                address: `Within ${distance}m of verified hazard: ${hazard.title}`,
+              },
+            },
+          }
+        );
 
-      const state = hazardStates.find((item) => String(item.hazard) === String(hazard._id));
-      const wasInside = Boolean(state?.inside);
-      if (state) state.inside = isInside100m;
-      else hazardStates.push({ hazard: hazard._id, inside: isInside100m });
-
-      // If commuter manually toggled to SAFE in the last 60 seconds, respect manual override
-      const userDoc = await User.findById(trip.user).select('safetyStatus safetyStatusChangedAt name guardians');
-      const recentManualSafe = userDoc?.safetyStatus === 'SAFE' &&
-        userDoc?.safetyStatusChangedAt &&
-        (now.getTime() - new Date(userDoc.safetyStatusChangedAt).getTime() < 60 * 1000);
-
-      // Trigger if inside 100m and either entered or current status is not UNSAFE (unless recently manually overridden)
-      const shouldTriggerUnsafe = isInside100m && !recentManualSafe && (trip.safetyStatus !== 'UNSAFE' || userDoc?.safetyStatus !== 'UNSAFE');
-
-      if (shouldTriggerUnsafe) {
-        trip.safetyStatus = 'UNSAFE';
-        trip.safetyStatusChangedAt = now;
-        trip.safetyStatusChangedBy = trip.user;
-        trip.safetyStatusLocation = coords;
-
-        // Also update commuter user profile safety status
-        await User.findByIdAndUpdate(trip.user, {
-          safetyStatus: 'UNSAFE',
-          safetyStatusChangedAt: now,
-          safetyStatusLocation: {
-            latitude: coords.lat,
-            longitude: coords.lng,
-            address: `Within ${Math.round(distance)}m of verified hazard: ${hazard.title}`,
-          },
-        });
-
+        const name = user?.name || 'Commuter';
         const title = `⚠️ Proximity Warning: Near Hazard (${hazard.title})`;
-        const message = `${user?.name || 'Commuter'} is within ${Math.round(distance)}m of verified high alert hazard "${hazard.title}" at ${hazard.locationName}. Status automatically set to UNSAFE.`;
-
-        await Promise.all(
+        const message = `${name} is within ${distance}m of verified high alert hazard "${hazard.title}" at ${hazard.locationName}. Status automatically set to UNSAFE.`;
+        const saved = await Promise.all(
           recipients.map((recipientId) =>
             Notification.create({
               recipientId,
@@ -157,19 +180,16 @@ export const evaluateTripZones = async (trip, coords, io) => {
               notificationType: 'HAZARD_PROXIMITY',
               title,
               message,
-              commuterName: user?.name || 'Commuter',
-              senderName: user?.name || 'Commuter',
+              commuterName: name,
+              senderName: name,
               destination: trip.destination,
-              location: {
-                latitude: coords.lat,
-                longitude: coords.lng,
-                address: hazard.locationName || 'Hazard Proximity Area',
-              },
+              location: { latitude: coords.lat, longitude: coords.lng, address: hazard.locationName || 'Hazard Proximity Area' },
             })
           )
         );
 
-        if (state) state.lastAlertAt = now;
+        hazardStates.find(({ hazard: id }) => String(id) === String(hazard._id)).lastAlertAt = now;
+        change.hazardStates = hazardStates;
 
         if (io) {
           const alertPayload = {
@@ -177,46 +197,35 @@ export const evaluateTripZones = async (trip, coords, io) => {
             notificationType: 'HAZARD_PROXIMITY',
             title,
             message,
-            commuterName: user?.name || 'Commuter',
+            commuterName: name,
             senderId: trip.user,
             userId: trip.user,
             tripId: trip._id,
             location: { latitude: coords.lat, longitude: coords.lng, address: hazard.locationName },
-            hazard: { id: hazard._id, title: hazard.title, severity: hazard.severity, distance: Math.round(distance) },
+            hazard: { id: hazard._id, title: hazard.title, severity: hazard.severity, distance },
             safetyStatus: 'UNSAFE',
             timestamp: now,
           };
-
-          recipients.forEach((recipientId) => {
-            io.to(`user_${recipientId}`).emit('SAFETY_WARNING', alertPayload);
-            io.to(`user:${recipientId}`).emit('SAFETY_WARNING', alertPayload);
-          });
-
-          // Real-time alert directly to commuter in both room variants + global event
+          saved.forEach(({ _id, recipientId }) =>
+            io.to(`user_${recipientId}`).emit('SAFETY_WARNING', { ...alertPayload, commuterPhone: user?.phone, notificationId: _id })
+          );
           io.to(`user_${trip.user}`).emit('HAZARD_PROXIMITY_DETECTED', alertPayload);
-          io.to(`user:${trip.user}`).emit('HAZARD_PROXIMITY_DETECTED', alertPayload);
-          io.emit('HAZARD_PROXIMITY_DETECTED', alertPayload);
-          io.emit('USER_SAFETY_STATUS_CHANGED', {
+          io.to(`user_${trip.user}`).emit('USER_SAFETY_STATUS_CHANGED', {
             userId: trip.user,
             safetyStatus: 'UNSAFE',
             tripId: trip._id,
-            message: alertPayload.message,
-          });
-
-          // Also update the public tracking room
-          io.to(`track_${trip._id}`).emit('TRACKING_LOCATION_UPDATE', {
-            coords,
-            safetyStatus: 'UNSAFE',
-            trackingMode: 'UNSAFE',
-            updatedAt: now,
+            message,
           });
         }
       }
     }
-    trip.hazardStates = hazardStates;
   } catch (hazardErr) {
     console.error('[geofenceService] Hazard proximity evaluation error:', hazardErr.message);
   }
 
-  await trip.save();
+  if (!Object.keys(change).length) return;
+  // Only these fields, so an alarm that came in meanwhile is not touched.
+  await Trip.updateOne({ _id: trip._id }, { $set: change });
+  trip.set(change);
+  Object.keys(change).forEach((path) => trip.unmarkModified(path));
 };

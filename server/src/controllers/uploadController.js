@@ -1,42 +1,39 @@
 import cloudinary, { deleteCloudinaryImage } from '../config/cloudinary.js';
+import { isOwnPicture, pictureFolder } from '../services/pictureService.js';
 
-// @desc    Upload image to Cloudinary
+const PICTURE = /^data:image\/(jpe?g|png|webp|gif|heic|heif|avif);base64,[A-Za-z0-9+/=\s]+$/i;
+// About 10 MB, more than a phone's photo. Written as text it is a third longer.
+const MAX_TEXT_LENGTH = Math.ceil((10 * 1024 * 1024 * 4) / 3) + 100;
+const LONGEST_SIDE = 1600;
+
+// @desc    Upload one picture
 // @route   POST /api/upload
-export const uploadImage = async (req, res, next) => {
+export const uploadImage = async (req, res) => {
+  const image = req.body?.image;
+  if (typeof image !== 'string' || !image.startsWith('data:')) return res.status(400).json({ message: 'Choose a photo first.' });
+  if (image.length > MAX_TEXT_LENGTH) return res.status(413).json({ message: 'This photo is too large. Choose one under 10 MB.' });
+  if (!PICTURE.test(image)) return res.status(400).json({ message: 'This file is not a photo.' });
+
   try {
-    const { image, folder } = req.body;
-    if (!image) {
-      return res.status(400).json({ message: 'No image data provided for upload' });
-    }
-
-    const uploadResponse = await cloudinary.uploader.upload(image, {
-      folder: folder || 'pathprohori',
-      resource_type: 'auto',
+    // Saved as a new, smaller JPG: this also takes out the place that phones write into a photo.
+    const saved = await cloudinary.uploader.upload(image, {
+      folder: pictureFolder(req.user._id),
+      resource_type: 'image',
+      format: 'jpg',
+      transformation: { width: LONGEST_SIDE, height: LONGEST_SIDE, crop: 'limit', quality: 'auto' },
     });
-
-    res.status(200).json({
-      url: uploadResponse.secure_url,
-      public_id: uploadResponse.public_id,
-    });
+    return res.status(200).json({ url: saved.secure_url, public_id: saved.public_id });
   } catch (error) {
-    console.error('[Cloudinary Upload Error]', error);
-    res.status(500).json({ message: error.message || 'Image upload failed' });
+    console.error('[Upload] The photo was not saved:', error.message);
+    return res.status(502).json({ message: 'The photo was not saved. Try again.' });
   }
 };
 
-// @desc    Delete image asset from Cloudinary
+// @desc    Delete a picture that this person uploaded
 // @route   POST /api/upload/delete
-export const deleteImage = async (req, res, next) => {
-  try {
-    const { url } = req.body;
-    if (!url) {
-      return res.status(400).json({ message: 'No image URL provided for deletion' });
-    }
-
-    await deleteCloudinaryImage(url);
-    res.status(200).json({ message: 'Image asset deleted from Cloudinary successfully' });
-  } catch (error) {
-    console.error('[Cloudinary Delete Error]', error);
-    res.status(500).json({ message: error.message || 'Image deletion failed' });
-  }
+export const deleteImage = async (req, res) => {
+  const url = req.body?.url;
+  if (!isOwnPicture(req.user._id, url)) return res.status(403).json({ message: 'You can only delete your own photo.' });
+  await deleteCloudinaryImage(url);
+  return res.status(200).json({ message: 'Photo deleted' });
 };

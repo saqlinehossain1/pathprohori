@@ -1,26 +1,34 @@
-import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { User } from '../models/User.js';
 import { Trip } from '../models/Trip.js';
 import Notification from '../models/Notification.js';
+import { forgetPhone, savePushAddress } from '../services/pushService.js';
 import { parseCoords } from '../services/sosService.js';
-import { pinsWouldClash } from '../services/alarmPinService.js';
+import { hasOwnPin, loadUserWithPins, setPins } from '../services/alarmPinService.js';
+import { clearTries, startTry, TOO_MANY_TRIES_MESSAGE } from '../services/tryLimit.js';
+import { createToken } from '../services/signInService.js';
+import { findByContact } from '../services/personSearch.js';
+import { ownPicture } from '../services/pictureService.js';
 import { hasOpenDuressAlert, toOwnerTrip, visibleActiveTripFilter } from '../services/duressViewService.js';
 
-const generateToken = (id) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET || 'fallback_secret', {
-    expiresIn: '30d',
-  });
-};
+const MIN_PASSWORD_LENGTH = 8;
+const isEmail = (value) => typeof value === 'string' && value.length <= 254 && /^\S+@\S+\.\S+$/.test(value.trim());
+const textOf = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+const passwordProblem = (value) =>
+  typeof value === 'string' && value.length >= MIN_PASSWORD_LENGTH ? '' : `Use at least ${MIN_PASSWORD_LENGTH} characters for your password.`;
 
-// @desc    Register a new user (Commuter, Guardian, Operator, Admin)
+// @desc    Register a new user (Commuter or Guardian). Operators and admins see everyone's
+//          alerts, so nobody can give that role to themselves.
 // @route   POST /api/auth/register
 export const registerUser = async (req, res, next) => {
   try {
-    const { name, email, password, role, phone, gender, emergencyPhrase, avatarUrl } = req.body;
+    const { email, password, role, gender } = req.body;
+    const name = textOf(req.body.name, 80);
+    if (!name || !isEmail(email)) return res.status(400).json({ message: 'Enter your name and a full email address.' });
+    const problem = passwordProblem(password);
+    if (problem) return res.status(400).json({ message: problem });
 
-    const userExists = await User.findOne({ email });
-    if (userExists) {
+    if (await User.exists({ email: email.trim().toLowerCase() })) {
       return res.status(400).json({ message: 'User with this email already exists' });
     }
 
@@ -28,11 +36,10 @@ export const registerUser = async (req, res, next) => {
       name,
       email,
       password,
-      role: role || 'commuter',
-      phone: phone || '',
-      gender: gender || 'female',
-      emergencyPhrase: emergencyPhrase || 'Lavender Moonlight',
-      avatarUrl: avatarUrl || '',
+      role: role === 'guardian' ? 'guardian' : 'commuter',
+      phone: textOf(req.body.phone, 20),
+      gender: ['male', 'female', 'other'].includes(gender) ? gender : 'other',
+      emergencyPhrase: textOf(req.body.emergencyPhrase, 60),
     });
 
     res.status(201).json({
@@ -44,28 +51,38 @@ export const registerUser = async (req, res, next) => {
       gender: user.gender,
       emergencyPhrase: user.emergencyPhrase,
       avatarUrl: user.avatarUrl,
-      token: generateToken(user._id),
+      token: createToken(user._id),
     });
   } catch (error) {
     next(error);
   }
 };
 
+const SECRET_FIELDS = [
+  'password',
+  'normalPin',
+  'fakePin',
+  'duressPin',
+  'safetyPin',
+  'pinTries',
+  'pinBlockedUntil',
+  'passwordTries',
+  'passwordBlockedUntil',
+];
+
 // Helper to populate user and dynamically merge live guardian user profile data (latest name, phone, email, avatar)
 export const getUserWithLiveGuardians = async (userId) => {
   const user = await User.findById(userId)
-    .select('-password +normalPin +fakePin')
+    .select('+normalPin +safetyPin')
     .populate('guardians.user', 'name email phone avatarUrl role gender');
 
   if (!user) return null;
 
   const userObj = user.toObject();
 
-  // Expose only whether each PIN is configured - never the PIN or its hash.
-  userObj.hasNormalPin = !!userObj.normalPin;
-  userObj.hasFakePin = !!userObj.fakePin;
-  delete userObj.normalPin;
-  delete userObj.fakePin;
+  // The phone learns only whether there is a PIN. That a second one can exist is never said here.
+  userObj.hasNormalPin = hasOwnPin(user);
+  for (const field of SECRET_FIELDS) delete userObj[field];
 
   if (Array.isArray(userObj.guardians)) {
     userObj.guardians = userObj.guardians.map((g) => {
@@ -92,6 +109,9 @@ export const getUserWithLiveGuardians = async (userId) => {
 export const loginUser = async (req, res, next) => {
   try {
     const { email, password } = req.body;
+    if (typeof email !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ message: 'Enter your email and password.' });
+    }
 
     if (mongoose.connection.readyState !== 1) {
       return res.status(503).json({
@@ -99,12 +119,12 @@ export const loginUser = async (req, res, next) => {
       });
     }
 
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email: email.trim().toLowerCase() });
     if (user && (await user.matchPassword(password))) {
       const fullProfile = await getUserWithLiveGuardians(user._id);
       res.json({
         ...fullProfile,
-        token: generateToken(user._id),
+        token: createToken(user._id),
       });
     } else {
       res.status(401).json({ message: 'Invalid email or password' });
@@ -118,97 +138,88 @@ export const loginUser = async (req, res, next) => {
 // @route   GET /api/auth/me
 export const getProfile = async (req, res, next) => {
   try {
-    const fullProfile = await getUserWithLiveGuardians(req.user._id);
-    res.json(fullProfile || req.user);
+    res.json(await getUserWithLiveGuardians(req.user._id));
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Search registered platform users by name, email, or phone
-// @route   GET /api/auth/search-users?q=query
+// @desc    Find one person by their full email or full phone number, to add them as a guardian
+// @route   GET /api/auth/search-users?q=
 export const searchUsers = async (req, res, next) => {
   try {
-    const query = req.query.q || '';
-    if (!query || query.trim().length < 2) {
-      return res.json([]);
-    }
-
-    const searchRegex = new RegExp(query.trim(), 'i');
-
-    const users = await User.find({
-      _id: { $ne: req.user._id },
-      role: { $in: ['commuter', 'guardian'] },
-      $or: [
-        { name: searchRegex },
-        { email: searchRegex },
-        { phone: searchRegex },
-      ],
-    })
-      .select('_id name email phone role avatarUrl gender')
-      .limit(10);
-
-    res.json(users);
+    const people = await findByContact(req.query.q, req.user._id);
+    // Whether there is a number matters for an SMS. The number itself is not shown.
+    res.json(people.map(({ _id, name, avatarUrl, phone }) => ({ _id, name, avatarUrl, hasPhone: Boolean(phone) })));
   } catch (error) {
     next(error);
   }
+};
+
+// Whoever holds an open phone must not be able to set a PIN of their own. Returns a refusal or null.
+const checkAccountPassword = async (user, password) => {
+  if (typeof password !== 'string' || !password) {
+    return { status: 403, body: { code: 'PASSWORD_NEEDED', message: 'Type your account password.' } };
+  }
+  const retryAfter = await startTry(user._id, 'password');
+  if (retryAfter) return { status: 429, body: { message: TOO_MANY_TRIES_MESSAGE, retryAfter } };
+  if (!(await user.matchPassword(password))) {
+    return { status: 403, body: { code: 'WRONG_PASSWORD', message: 'This is not your account password.' } };
+  }
+  await clearTries(user._id, 'password');
+  return null;
+};
+
+const guardianKey = (guardian) => String(guardian?.user?._id || guardian?.user || guardian?._id || '');
+
+/**
+ * The guardians to save: some of those there are, maybe with another relationship. A new one comes only from their own
+ * yes (guardianRequestService.js), so for anyone else this returns null.
+ */
+const readGuardians = (user, sent) => {
+  const chosen = new Map();
+  for (const one of sent) {
+    const key = guardianKey(one);
+    const relationship = textOf(one?.relationship, 40) || 'Guardian';
+    const saved = user.guardians.find((guardian) => guardianKey(guardian) === key || String(guardian._id) === key);
+    if (!saved) return null;
+    saved.relationship = relationship;
+    chosen.set(guardianKey(saved), saved);
+  }
+  return [...chosen.values()];
 };
 
 // @desc    Update user profile & voice settings
 // @route   PUT /api/auth/profile
 export const updateProfile = async (req, res, next) => {
   try {
-    const user = await User.findById(req.user._id).select('+normalPin +fakePin');
+    const user = await loadUserWithPins(req.user._id);
     if (user) {
-      const { normalPin, fakePin, duressPin } = req.body;
-      if (await pinsWouldClash(user, { normalPin, fakePin, duressPin })) {
-        return res.status(400).json({ message: 'The two PINs must be different.' });
+      const { normalPin, fakePin, currentPassword } = req.body;
+      const emergencyPhrase = textOf(req.body.emergencyPhrase, 60);
+      if (normalPin || fakePin || (emergencyPhrase && emergencyPhrase !== user.emergencyPhrase)) {
+        const refusal = await checkAccountPassword(user, currentPassword);
+        if (refusal) return res.status(refusal.status).json(refusal.body);
+        const problem = await setPins(user, { normalPin, fakePin });
+        if (problem) return res.status(400).json({ message: problem });
       }
 
-      user.name = req.body.name || user.name;
-      user.phone = req.body.phone !== undefined ? req.body.phone : user.phone;
-      if (req.body.gender) user.gender = req.body.gender;
-      user.emergencyPhrase = req.body.emergencyPhrase || user.emergencyPhrase;
-      user.duressPin = req.body.duressPin || user.duressPin;
-
-      // Dual-PIN Silent Duress Deactivation: genuine + secret alarm PINs.
-      // Only touched when explicitly provided (non-empty) so unrelated profile
-      // updates (avatar, guardians, etc.) never accidentally clear a saved PIN.
-      if (req.body.normalPin) {
-        if (!/^\d{4}$/.test(req.body.normalPin)) {
-          return res.status(400).json({ message: 'Deactivation PIN must be exactly 4 digits.' });
-        }
-        user.normalPin = req.body.normalPin;
-      }
-      if (req.body.fakePin) {
-        if (!/^\d{4}$/.test(req.body.fakePin)) {
-          return res.status(400).json({ message: 'Silent Alarm PIN must be exactly 4 digits.' });
-        }
-        user.fakePin = req.body.fakePin;
-      }
-      if (req.body.normalPin && req.body.fakePin && req.body.normalPin === req.body.fakePin) {
-        return res.status(400).json({ message: 'Deactivation PIN and Silent Alarm PIN must be different.' });
-      }
+      user.name = textOf(req.body.name, 80) || user.name;
+      if (typeof req.body.phone === 'string') user.phone = textOf(req.body.phone, 20);
+      if (['male', 'female', 'other'].includes(req.body.gender)) user.gender = req.body.gender;
+      user.emergencyPhrase = emergencyPhrase || user.emergencyPhrase;
 
       if (typeof req.body.avatarUrl === 'string') {
-        user.avatarUrl = req.body.avatarUrl;
+        user.avatarUrl = ownPicture(user._id, req.body.avatarUrl, user.avatarUrl);
       }
 
       if (Array.isArray(req.body.guardians)) {
         if (req.body.guardians.length > 3) {
           return res.status(400).json({ message: 'You can link a maximum of 3 emergency guardians.' });
         }
-        user.guardians = req.body.guardians.map((g) => {
-          const targetUserId = g.user && typeof g.user === 'object' ? g.user._id : (g.user || g._id);
-          return {
-            user: targetUserId,
-            name: g.name || '',
-            phone: g.phone || '',
-            email: g.email || '',
-            avatarUrl: g.avatarUrl || '',
-            relationship: g.relationship || 'Guardian',
-          };
-        });
+        const guardians = readGuardians(user, req.body.guardians);
+        if (!guardians) return res.status(400).json({ message: 'Not saved. A new guardian has to say yes first. Close the app, open it again and send them a request.' });
+        user.guardians = guardians;
       }
 
       await user.save();
@@ -222,22 +233,56 @@ export const updateProfile = async (req, res, next) => {
   }
 };
 
+// @desc    Change the password, or only sign out every other phone (no newPassword). Both need the password.
+// @route   POST /api/auth/password
+export const changePassword = async (req, res, next) => {
+  try {
+    const { currentPassword, newPassword, endpoint } = req.body;
+    const user = await User.findById(req.user._id);
+    const refusal = await checkAccountPassword(user, currentPassword);
+    if (refusal) return res.status(refusal.status).json(refusal.body);
+    if (newPassword !== undefined) {
+      const problem = passwordProblem(newPassword);
+      if (problem) return res.status(400).json({ message: problem });
+      user.password = newPassword;
+    }
+    user.signInsFrom = new Date();
+    await user.save();
+    await forgetPhone(user._id, { except: endpoint });
+    // The live connection of the other phones ends too. This one joins again with its new token.
+    req.app.get('io')?.in(`user_${user._id}`).socketsLeave(`user_${user._id}`);
+    res.json({ success: true, token: createToken(user._id) });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc The public half of the push key. Phones need it to subscribe.
+// @route GET /api/auth/push-key
+export const getPushKey = (req, res) => res.json({ key: process.env.VAPID_PUBLIC_KEY || null });
+
 // @desc Save Web Push subscription endpoint for user
 // @route POST /api/auth/subscribe-push
 export const subscribePush = async (req, res, next) => {
   try {
     const { subscription } = req.body;
-    if (!subscription || !subscription.endpoint) {
+    if (typeof subscription?.endpoint !== 'string' || !subscription.endpoint.startsWith('https://')) {
       return res.status(400).json({ message: 'Invalid push subscription object' });
     }
 
-    const user = await User.findById(req.user._id);
-    if (user) {
-      user.pushSubscription = subscription;
-      await user.save();
-      return res.json({ success: true, message: 'Web Push notification subscription saved' });
-    }
-    res.status(404).json({ message: 'User not found' });
+    await savePushAddress(req.user._id, subscription);
+    res.json({ success: true, message: 'Web Push notification subscription saved' });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    This phone signs out, so it gets no more alerts of this account
+// @route   POST /api/auth/unsubscribe-push
+export const unsubscribePush = async (req, res, next) => {
+  try {
+    if (typeof req.body.endpoint === 'string') await forgetPhone(req.user._id, { only: req.body.endpoint });
+    res.json({ success: true });
   } catch (error) {
     next(error);
   }
@@ -350,6 +395,7 @@ export const updateUserSafetyStatus = async (req, res, next) => {
             title,
             message,
             commuterName: user.name,
+            commuterPhone: user.phone,
             senderName: user.name,
             senderId: user._id,
             tripId: activeTrip?._id,
@@ -364,7 +410,7 @@ export const updateUserSafetyStatus = async (req, res, next) => {
         });
       }
     } else if (!(await hasOpenDuressAlert(user._id))) {
-      // Marked SAFE - Resolve all unresolved warning/emergency notifications for this commuter (expire in 48h)
+      // Marked SAFE - Resolve all unresolved warnings for this commuter (expire in 48h)
       const fortyEightHoursLater = new Date(now.getTime() + 48 * 60 * 60 * 1000);
       await Notification.updateMany(
         { senderId: user._id, resolvedAt: { $exists: false } },
@@ -381,12 +427,8 @@ export const updateUserSafetyStatus = async (req, res, next) => {
 
       if (io) {
         recipients.forEach((recipientId) => {
+          // Not EMERGENCY_RESOLVED: this ends warnings only. An alarm that is still running needs a PIN.
           io.to(`user_${recipientId}`).emit('COMMUTER_MARKED_SAFE', safePayload);
-          io.to(`user_${recipientId}`).emit('EMERGENCY_RESOLVED', {
-            userId: user._id,
-            resolvedAt: now.toISOString(),
-            message: `${user.name} marked themselves safe.`,
-          });
         });
       }
     }
@@ -402,5 +444,3 @@ export const updateUserSafetyStatus = async (req, res, next) => {
     next(error);
   }
 };
-
-

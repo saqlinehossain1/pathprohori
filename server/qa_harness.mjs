@@ -40,11 +40,11 @@ export const connectDB = async () => {
   return mongoose;
 };
 
-export const openSocket = (userId) => {
+export const openSocket = (token) => {
   const socket = ioClient('http://127.0.0.1:5000', { transports: ['websocket'] });
   return new Promise((resolve, reject) => {
     socket.on('connect', () => {
-      socket.emit('JOIN_USER_ROOM', userId);
+      socket.emit('JOIN_USER_ROOM', token);
       resolve(socket);
     });
     socket.on('connect_error', reject);

@@ -12,7 +12,7 @@ const run = async () => {
   await Trip.deleteMany({ user: commuter._id, status: { $in: ['ACTIVE', 'EMERGENCY', 'DURESS', 'SIGNAL_LOST'] } });
 
   log('Connecting a live Socket.io client as the operator (simulating the dashboard tab)...');
-  const opSocket = await openSocket(operator._id);
+  const opSocket = await openSocket(operator.token);
   let receivedBroadcast = null;
   let receivedTripStatus = null;
   opSocket.on('EMERGENCY_ALERT_BROADCAST', (payload) => { receivedBroadcast = payload; log('SOCKET EVENT RECEIVED: EMERGENCY_ALERT_BROADCAST', JSON.stringify(payload).slice(0, 200)); });

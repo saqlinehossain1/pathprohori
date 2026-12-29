@@ -27,9 +27,9 @@ const locationLogSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    // Left out when the phone does not say.
     batteryLevel: {
       type: Number,
-      default: 100,
     },
     trackingMode: {
       type: String,
@@ -44,6 +44,7 @@ const locationLogSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // When the phone was there. createdAt is later for points that waited on a phone without signal.
     recordedAt: {
       type: Date,
       default: Date.now,

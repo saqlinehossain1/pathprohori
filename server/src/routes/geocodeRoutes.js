@@ -1,6 +1,9 @@
 import express from 'express';
+import { protect } from '../middleware/authMiddleware.js';
+import { placeLimit } from '../middleware/limits.js';
 
 const router = express.Router();
+router.use(protect, placeLimit);
 
 // Memory cache to prevent hammering Nominatim & speed up responses
 const cache = new Map();
@@ -30,7 +33,7 @@ router.get('/reverse', async (req, res) => {
     const lat = req.query.lat || req.query.latitude;
     const lng = req.query.lng || req.query.lon || req.query.longitude;
 
-    if (!lat || !lng) {
+    if (!Number.isFinite(Number(lat || NaN)) || !Number.isFinite(Number(lng || NaN))) {
       return res.status(400).json({ success: false, message: 'Latitude and Longitude are required.' });
     }
 
@@ -143,9 +146,9 @@ router.get('/reverse', async (req, res) => {
 router.get('/search', async (req, res) => {
   try {
     const query = req.query.q || req.query.query;
-    const limit = parseInt(req.query.limit || '5', 10);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 5, 1), 10);
 
-    if (!query || !query.trim()) {
+    if (typeof query !== 'string' || !query.trim() || query.length > 200) {
       return res.status(400).json({ success: false, message: 'Search query is required.' });
     }
 
