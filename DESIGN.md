@@ -302,4 +302,5 @@ One page for everyone, with or without an account (`pages/About.jsx`, words in `
 | 29 Dec 2026 | Profile and Voice settings: large photo or microphone, faces, tiles | The owner chose sample B |
 | 29 Dec 2026 | Public tracking: the face and one sentence first, then the map | The owner chose sample B |
 | 29 Dec 2026 | New logo mark everywhere, the name in ink beside it, square tab icon | The owner sent the pictures, saw the old icon squashed in the tab, and found the pink name out of place next to the blue |
+| 29 Dec 2026 | The logo is brighter, with rounded corners and a soft shadow. The accent colours stay | The owner sent a new picture. It replaces the flat one in every size |
 | 29 Dec 2026 | Photos in circles fill the whole circle, face first | The owner's photo showed a blue strip on the map |

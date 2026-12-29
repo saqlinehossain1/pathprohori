@@ -3,7 +3,7 @@ import { cn } from '../../utils/cn';
 
 /** The owner's mark. Set only its height: it must never be stretched. The name always stands next to it or is said by the link around it. */
 export const LogoMark = ({ className = 'h-8' }) => (
-  <img src="/brand/mark.webp" alt="" width="149" height="192" className={cn('w-auto shrink-0', className)} />
+  <img src="/brand/mark.webp?v=2" alt="" width="151" height="192" className={cn('w-auto shrink-0', className)} />
 );
 
 /** Mark and name. The name is text in the page's own ink, so it belongs to the rest of the page. large adds the Bangla line. */
