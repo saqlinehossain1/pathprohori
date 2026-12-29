@@ -1,0 +1,461 @@
+<!doctype html>
+<!-- Source of Path-Prohori-documentation.pdf. After a change, run: node docs/handbook/build.mjs -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Path Prohori: platform documentation</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Bangla:wght@400..800&family=Plus+Jakarta+Sans:wght@400..800&display=swap">
+<style>
+  @page { size: A4; margin: 18mm 18mm 20mm; @bottom-left { content: "Path Prohori"; font: 8pt "Plus Jakarta Sans"; color: #4c5878; } @bottom-right { content: counter(page) " / " counter(pages); font: 8pt "Plus Jakarta Sans"; color: #4c5878; } }
+  @page cover { margin: 0; @bottom-left { content: none; } @bottom-right { content: none; } }
+  * { box-sizing: border-box; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0; font: 10.2pt/1.55 "Plus Jakarta Sans", "Anek Bangla", sans-serif; color: #0f1730; }
+  .cover { page: cover; height: 296.9mm; padding: 26mm 22mm 20mm; display: flex; flex-direction: column; color: #fff; background: linear-gradient(#1d4ed8, #0e34a4); break-after: page; position: relative; overflow: hidden; }
+  .cover > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .cover > div { position: relative; }
+  .brand { display: flex; align-items: center; gap: 4mm; font-size: 17pt; font-weight: 700; }
+  .brand img { width: 17mm; height: 17mm; border-radius: 4mm; background: #fff; padding: 1.5mm; object-fit: contain; }
+  .cover h1 { font-size: 40pt; line-height: 1.08; letter-spacing: -.02em; margin: 26mm 0 6mm; color: #fff; }
+  .cover .lead { font-size: 13.5pt; max-width: 118mm; margin: 0; }
+  .cover .foot { margin-top: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 10mm; font-size: 9.6pt; }
+  .cover .foot b { display: block; margin-bottom: 1mm; }
+  section { break-before: page; }
+  h1 { font-size: 22pt; line-height: 1.2; letter-spacing: -.015em; color: #1d4ed8; margin: 0 0 4mm; }
+  h2 { font-size: 14pt; line-height: 1.3; margin: 9mm 0 2.5mm; break-after: avoid; }
+  h3 { font-size: 10.6pt; margin: 5mm 0 1mm; break-after: avoid; }
+  h1 + h2, .side h2:first-child { margin-top: 0; }
+  p { margin: 0 0 2.8mm; orphans: 3; widows: 3; }
+  ul, ol { margin: 0 0 3.2mm; padding-left: 5.5mm; } li { margin-bottom: 1.2mm; }
+  a { color: #1d4ed8; }
+  .intro { font-size: 11.4pt; color: #4c5878; max-width: 150mm; margin-bottom: 6mm; }
+  .toc { list-style: none; padding: 0; margin: 0; }
+  .toc li { margin: 0; border-bottom: .3mm solid #d4ddf0; }
+  .toc a { display: grid; grid-template-columns: 1fr auto; gap: 1mm 6mm; padding: 2.7mm 0; color: inherit; text-decoration: none; }
+  .toc b { font-size: 11.4pt; } .toc span { color: #4c5878; font-size: 9.4pt; grid-row: 2; } .toc i { font-style: normal; font-weight: 700; color: #1d4ed8; }
+  .toc .part { border: 0; font-weight: 700; color: #4c5878; font-size: 9.6pt; padding-top: 5mm; }
+  .side { display: grid; grid-template-columns: 54mm 1fr; gap: 9mm; margin-top: 8mm; break-inside: avoid; }
+  h1 + .side, .intro + .side { margin-top: 0; }
+  .side.two { grid-template-columns: 45mm 45mm 1fr; gap: 6mm; }
+  figure { margin: 0; } figure img { display: block; width: 100%; border-radius: 5mm; border: .35mm solid #c3cfe8; }
+  figcaption { font-size: 8.4pt; line-height: 1.4; color: #4c5878; margin-top: 1.8mm; }
+  .shots { display: grid; grid-template-columns: repeat(3, 48mm); gap: 9mm; justify-content: space-between; margin: 5mm 0; break-inside: avoid; }
+  table { width: 100%; border-collapse: collapse; margin: 2mm 0 5mm; font-size: 9.2pt; line-height: 1.45; }
+  th, td { text-align: left; vertical-align: top; padding: 1.9mm 2.6mm; border: .25mm solid #d4ddf0; } th { background: #e2ebfe; }
+  thead { display: table-header-group; } tr { break-inside: avoid; } td:first-child { font-weight: 600; }
+  .c td:not(:first-child), .c th:not(:first-child) { text-align: center; }
+  .note { background: #e2ebfe; border-radius: 3mm; padding: 3mm 4mm; margin: 4mm 0; break-inside: avoid; } .note.red { background: #fde8ea; } .note :last-child { margin-bottom: 0; }
+  code { font: 8.8pt Consolas, monospace; background: #edf2fc; padding: .3mm 1mm; border-radius: 1mm; overflow-wrap: anywhere; }
+  pre { background: #0f1730; color: #eef2fc; border-radius: 3mm; padding: 3.5mm 4.5mm; margin: 2mm 0 4mm; font: 8.8pt/1.6 Consolas, monospace; break-inside: avoid; }
+  .flow { counter-reset: s; list-style: none; padding: 0; margin: 3mm 0 5mm; }
+  .flow li { counter-increment: s; position: relative; padding: 0 0 4mm 12mm; margin: 0; break-inside: avoid; }
+  .flow li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 7mm; height: 7mm; border-radius: 50%; background: #1d4ed8; color: #fff; font-weight: 700; font-size: 9pt; display: grid; place-items: center; z-index: 1; }
+  .flow li:not(:last-child)::after { content: ""; position: absolute; left: 3.35mm; top: 7mm; bottom: 0; width: .35mm; background: #b9c8ea; }
+  .diagram { width: 100%; display: block; margin: 3mm 0 5mm; break-inside: avoid; }
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <svg viewBox="0 0 210 296" preserveAspectRatio="none" fill="none" aria-hidden="true"><g stroke="#fff" stroke-opacity=".08" stroke-width="2.4"><path d="M-5 60C40 52 70 84 120 70S190 50 220 62M150-5c-8 60 20 90 8 150s-30 90-18 160M-5 210c60-14 90 20 130 4s60-20 95-10M40-5c10 70-22 120-6 180s10 80 2 130"/></g><path d="M24 214C62 216 66 178 104 184s48-22 66-46" stroke="#fff" stroke-width="2"/><circle cx="24" cy="214" r="3.2" fill="#1a47c9" stroke="#fff" stroke-width="1.6"/><path d="M170 138c-8-10-12-15-12-22a12 12 0 0 1 24 0c0 7-4 12-12 22Z" fill="#fde6ec"/><circle cx="170" cy="116" r="4.6" fill="#822645"/></svg>
+  <div class="brand"><img src="../../client/public/logo.png" alt="">Path Prohori</div>
+  <div><h1>Platform documentation</h1><p class="lead">A safety companion for daily rides in Bangladesh. How to use it, how it works and how to run it.</p></div>
+  <div class="foot">
+    <div><b>Course project</b>CSE471, System Analysis and Design<br>BRAC University, Summer 2026<br>Group 4, Lab Section 1</div>
+    <div><b>Version 2, December 2026</b>pathprohori.netlify.app<br>github.com/saqlinehossain1/pathprohori</div>
+  </div>
+</div>
+
+<div>
+  <h1>Contents</h1>
+  <ul class="toc">
+    <li class="part">Using Path Prohori</li>
+    <li><a href="#overview"><b>Overview</b><i data-for="overview"></i><span>What the platform does and who uses it</span></a></li>
+    <li><a href="#commuter"><b>Commuter</b><i data-for="commuter"></i><span>Setting up, taking a ride, getting help and reporting dangers</span></a></li>
+    <li><a href="#guardian"><b>Guardian</b><i data-for="guardian"></i><span>Saying yes to a request, and what to do when an alarm comes</span></a></li>
+    <li><a href="#operator"><b>Operator and admin</b><i data-for="operator"></i><span>Alarms of everyone, danger reports and PDF reports</span></a></li>
+    <li><a href="#trouble"><b>When something does not work</b><i data-for="trouble"></i><span>Common problems and what to do</span></a></li>
+    <li class="part">Behind the app</li>
+    <li><a href="#how"><b>How it works</b><i data-for="how"></i><span>Parts of the system, automatic checks and the way of an alarm</span></a></li>
+    <li><a href="#data"><b>Data and security</b><i data-for="data"></i><span>What is stored, for how long and who can see it</span></a></li>
+    <li><a href="#run"><b>Setup and publishing</b><i data-for="run"></i><span>Running the project, its settings and maintenance</span></a></li>
+    <li><a href="#api"><b>API and live events</b><i data-for="api"></i><span>How the app and the server talk to each other</span></a></li>
+    <li><a href="#quality"><b>Testing, limits and team</b><i data-for="quality"></i><span>What is checked, what is not, and who built it</span></a></li>
+  </ul>
+  <p style="margin-top:7mm;color:#4c5878">The people, places, numbers and reports in the pictures are samples.</p>
+</div>
+
+<section id="overview">
+  <h1>Overview</h1>
+  <p class="intro">Path Prohori watches over people who travel by CNG, rickshaw, bus or car. A commuter logs a ride, and the guardians they chose can follow it on a live map.</p>
+  <p>If the ride leaves its route, stops for long or loses its signal, the platform reacts by itself. In an emergency it sends the alarm by SMS, phone call, email, push notification and inside the app. It runs in the browser of a phone, so there is nothing to install.</p>
+  <div class="note red"><p><b>In immediate danger, call 999.</b> Path Prohori tells the people you chose. It is not an emergency service and does not contact the police by itself.</p></div>
+  <h2>Who uses it</h2>
+  <table><thead><tr><th style="width:27%">Role</th><th>What they do</th><th style="width:27%">How they get it</th></tr></thead><tbody>
+    <tr><td>Commuter</td><td>Logs rides, sends alarms, reports dangers and chooses up to three guardians</td><td>Sign up</td></tr>
+    <tr><td>Guardian</td><td>Follows the rides of people who chose them and gets their alarms</td><td>Sign up, or answer a link without an account</td></tr>
+    <tr><td>Operator, admin</td><td>See and close every alarm, manage all danger reports and save them as a PDF for the police</td><td>Given by the team</td></tr>
+  </tbody></table>
+  <h2>What it offers</h2>
+  <table><thead><tr><th style="width:27%">When</th><th>Features</th></tr></thead><tbody>
+    <tr><td>Before a ride</td><td>Dangers near you on a map and in a list, reports with photos, votes and comments, and vehicle details saved before you get in</td></tr>
+    <tr><td>During a ride</td><td>A live map for guardians, an “Are you OK?” check, an arrival alarm, and warnings for a lost signal or an almost empty battery</td></tr>
+    <tr><td>In an emergency</td><td>An SOS warning, a full Panic alarm, a voice alarm, and photos and sound for the people who help</td></tr>
+    <tr><td>Any time</td><td>A safety assistant in English, Bangla and Banglish</td></tr>
+  </tbody></table>
+</section>
+
+<section id="commuter">
+  <h1>Commuter</h1>
+  <div class="side">
+    <figure><img src="images/01-sign-up.jpg" alt="Sign-up page"></figure>
+    <div>
+      <h2>Make an account</h2>
+      <ol><li>Open <b>pathprohori.netlify.app</b> and tap <b>Create an account</b>.</li><li>Choose <b>Commuter</b>.</li><li>Give your real name and phone number. Your guardians see both in an alarm.</li><li>Choose a password with at least 8 characters.</li></ol>
+      <p>To look around first, use a demo button on the sign-in page. Everyone shares those accounts, so do not store anything private there and do not send alarms from them.</p>
+    </div>
+  </div>
+  <div class="side">
+    <figure><img src="images/02-profile.jpg" alt="Profile page with two things to do"></figure>
+    <div>
+      <h2>Get ready for your first ride</h2>
+      <p>Open <b>Profile</b> from the menu at the bottom. Yellow cards show what is still missing.</p>
+      <ol><li><b>Alarm PIN.</b> 4 numbers that turn your alarm off. You need it before your first ride. Tell nobody.</li><li><b>Guardians.</b> Without one, nobody you know gets your alarm.</li><li><b>Location.</b> Allow it, so that an alarm can say where you are.</li><li><b>Voice phrase</b> and <b>microphone</b>, if you want the voice alarm.</li></ol>
+      <p>You need your account password to change the PIN or phrase. So nobody else can change them on your open phone.</p>
+    </div>
+  </div>
+  <div class="side" style="break-before:page">
+    <figure><img src="images/03-add-guardian.jpg" alt="Page to add a guardian"></figure>
+    <div>
+      <h2>Add your guardians</h2>
+      <p>You can have three. Choose people who pick up the phone at night.</p>
+      <ol><li>Tap <b>Add</b> on the Profile page.</li><li>Type the full phone number or email of the person.</li><li>Send the request. If they have no account, give their name and number and send them the link you get.</li></ol>
+      <p>They get your alarms <b>only after saying yes</b>. Until then the app shows that you are waiting. If a guardian stops later, the app tells you.</p>
+    </div>
+  </div>
+  <div class="side">
+    <figure><img src="images/04-voice.jpg" alt="Voice settings with a practice button"></figure>
+    <div>
+      <h2>Set up the voice alarm</h2>
+      <p>The voice alarm sends the full alarm when you say a phrase, without touching the phone.</p>
+      <ol><li>Choose a phrase of two or more words in English letters. Take one that you would not say by accident.</li><li>Allow the microphone.</li><li>Tap <b>Practise</b> and say the phrase. This is a test, and nobody is alerted.</li></ol>
+      <div class="note"><p>It works only while the app is open, and not every browser can listen. The app tells you if yours cannot.</p></div>
+    </div>
+  </div>
+  <div class="side" style="break-before:page">
+    <figure><img src="images/05-home.jpg" alt="Home page with the map"></figure>
+    <div>
+      <h2>Find your way around</h2>
+      <p><b>Home</b> shows where you are, the dangers near you and your guardians. Tap the phone beside a guardian to call them.</p>
+      <p>The bar at the bottom opens, from left to right, <b>Home</b>, <b>Ride</b>, <b>Dangers</b> and <b>More</b>. Under More you find Alerts, Voice settings, Profile, dark mode and signing out.</p>
+      <p>The red <b>SOS</b> button stays at the bottom right. <b>Mic on</b> at the top means that the app listens for your voice phrase.</p>
+    </div>
+  </div>
+  <div class="side">
+    <figure><img src="images/18-assistant.jpg" alt="The safety assistant"></figure>
+    <div>
+      <h2>Ask Prohori</h2>
+      <p>Tap the robot at the top to ask a safety question in English, Bangla or Banglish. It knows your current ride and the reports near you.</p>
+      <p>It is a computer program and can make mistakes. It cannot call for help. In danger, do not write. Call.</p>
+    </div>
+  </div>
+  <div class="side" style="break-before:page">
+    <figure><img src="images/06-start-ride.jpg" alt="Form to start a ride"></figure>
+    <div>
+      <h2>Start a ride</h2>
+      <ol><li>Tap <b>Where are you going?</b> on Home, or open <b>Ride</b>.</li><li>Choose the destination.</li><li>Choose the vehicle and check the time.</li><li>Under <b>Plate and photo</b>, add the number plate, a photo, the colour and something about the driver, if you can do so safely.</li><li>Tap <b>Start ride</b>.</li></ol>
+      <p>Your guardians can follow you from now on. Past rides are on the same page and are deleted after 48 hours.</p>
+    </div>
+  </div>
+  <div class="side two">
+    <figure><img src="images/07-ride.jpg" alt="A running ride"></figure><figure><img src="images/08-ride-tools.jpg" alt="Tools during a ride"></figure>
+    <div>
+      <h2>During the ride</h2>
+      <p><b>Keep the app open.</b> Phones stop web apps in the background, and then your location is not sent.</p>
+      <p>Below the map you can call a guardian, send your location at once, or turn on the <b>Arrival alarm</b>. It starts the Panic countdown when the time is up. Stay on this page, because leaving it turns the alarm off.</p>
+      <p>When you are there, tap <b>I’ve arrived</b>. The live view ends.</p>
+    </div>
+  </div>
+  <div class="side" style="break-before:page">
+    <figure><img src="images/09-are-you-ok.jpg" alt="Are you OK question with a countdown"></figure>
+    <div>
+      <h2>Answer “Are you OK?”</h2>
+      <p>The app asks this when you:</p>
+      <ul><li>are more than 150 metres away from the planned road for 30 seconds, or</li><li>have not moved for 5 minutes.</li></ul>
+      <p>Tap <b>I’m OK</b> within two minutes. Without an answer, your guardians and the response team get the full alarm with your location.</p>
+    </div>
+  </div>
+  <h2>Get help</h2>
+  <p>There are three ways. Each has a countdown that you can cancel.</p>
+  <table><thead><tr><th style="width:18%">Use</th><th>When</th><th>What happens</th></tr></thead><tbody>
+    <tr><td>SOS</td><td>You feel unsafe. It is at the bottom right of every main page</td><td>After 5 seconds your guardians see a warning <b>inside the app</b>. No SMS or call is sent</td></tr>
+    <tr><td>Panic</td><td>You need help during a ride</td><td>After 10 seconds your guardians get <b>SMS, calls, email and push</b> with a live link</td></tr>
+    <tr><td>Voice phrase</td><td>You need help and cannot touch the phone</td><td>The same full alarm after 10 seconds, without a sound. It also works without a ride</td></tr>
+  </tbody></table>
+  <div class="shots" style="break-before:page">
+    <figure><img src="images/10-sos.jpg" alt="SOS countdown"><figcaption>SOS counts down in its own button. Tap it to cancel.</figcaption></figure>
+    <figure><img src="images/11-unsafe.jpg" alt="Marked unsafe"><figcaption>After an SOS. Tap <b>I’m safe</b> when it is over.</figcaption></figure>
+    <figure><img src="images/12-panic.jpg" alt="Panic countdown"><figcaption>Panic fills the screen. <b>Send now</b> skips the countdown.</figcaption></figure>
+  </div>
+  <div class="side">
+    <figure><img src="images/13-alarm-on.jpg" alt="Screen of a running alarm"></figure>
+    <div>
+      <h2>While your alarm is on</h2>
+      <ul><li>After sending, the screen shows which messages really went out. If nothing was sent, call 999 or a guardian yourself.</li><li>Your phone takes three small photos and records five seconds of sound, if you allowed the camera and microphone. Only your guardians and the response team can open them.</li><li>Your location is sent more often.</li></ul>
+      <h3>Turn it off</h3>
+      <p>Type your PIN when you are safe. After five wrong tries you have to wait a moment, and the alarm stays on. A guardian can also close it when they know that you are safe.</p>
+    </div>
+  </div>
+  <div class="side two" style="break-before:page">
+    <figure><img src="images/14-dangers.jpg" alt="List of dangers by distance"></figure><figure><img src="images/15-danger-open.jpg" alt="An open danger"></figure>
+    <div>
+      <h2>See dangers near you</h2>
+      <p><b>Dangers</b> lists reports like a road, with the nearest first. Search, or show only serious ones or those within 5 km.</p>
+      <p>Tap a report to see more. Say whether it is <b>still there</b>, or write a comment. With 10 confirmations a report counts as verified.</p>
+    </div>
+  </div>
+  <div class="side two">
+    <figure><img src="images/16-report-kind.jpg" alt="Choosing what you saw"></figure><figure><img src="images/17-report-send.jpg" alt="Checking and sending a report"></figure>
+    <div>
+      <h2>Report a danger</h2>
+      <ol><li>Tap <b>Report a danger</b>.</li><li>Choose what you saw.</li><li>Say how bad it is and check the place.</li><li>Tap <b>Send report</b>.</li></ol>
+      <p>A photo is optional. Do not put yourself at risk to take one. A report stays for 24 hours unless you choose another time, up to 7 days.</p>
+    </div>
+  </div>
+</section>
+
+<section id="guardian">
+  <h1>Guardian</h1>
+  <div class="side two">
+    <figure><img src="images/20-guardian-link.jpg" alt="Request link in the browser"></figure><figure><img src="images/21-guardian-request.jpg" alt="Request in the app"></figure>
+    <div>
+      <h2>Say yes</h2>
+      <p><b>Without an account</b>, open the link that the person sent you and tap <b>Yes, I will</b>. You get SMS and calls.</p>
+      <p><b>With an account</b>, find the request in <b>Alerts</b>. You also get email, push and alerts in the app.</p>
+      <p>You can stop at any time, and the person is told.</p>
+    </div>
+  </div>
+  <h2>Get ready</h2>
+  <ul><li>Allow notifications in the app, on every phone you use.</li><li>Check that your phone number and email are right.</li><li>Save the number that Path Prohori calls from, so that you recognise it.</li></ul>
+  <h2>What each alert means</h2>
+  <table><thead><tr><th style="width:26%">Alert</th><th>Meaning</th><th style="width:36%">What to do</th></tr></thead><tbody>
+    <tr><td>Needs help</td><td>A full alarm: Panic, the voice phrase, or no answer to “Are you OK?”</td><td>Act at once, as described on the next page</td></tr>
+    <tr><td>Feels unsafe</td><td>The person pressed SOS</td><td>Call and stay in touch</td></tr>
+    <tr><td>Signal lost</td><td>Nothing came from the phone for 2 minutes. The network may only be weak</td><td>Call the person first</td></tr>
+    <tr><td>Battery almost empty</td><td>5% or less. The phone may switch off soon</td><td>Note the last place and call</td></tr>
+  </tbody></table>
+  <div class="side" style="break-before:page">
+    <figure><img src="images/22-guardian-alarm.jpg" alt="Alarm on a guardian's phone"></figure>
+    <div>
+      <h2>When an alarm comes</h2>
+      <ol><li><b>Open it</b>, in the app or from the link in the message. You see the place, the vehicle and the number plate.</li><li><b>Read what it says.</b> If it tells you not to call the person, do not call them. Call 999 instead.</li><li><b>Otherwise, call the person.</b> If nobody answers or it looks dangerous, call 999 and give the place and the number plate.</li><li><b>Look at photos and sound</b>, if there are any.</li><li><b>Close the alarm</b> only when you know that the person is safe.</li></ol>
+      <div class="note"><p>A location can be old. The app always shows its time, so check it before you go there.</p></div>
+    </div>
+  </div>
+  <div class="side two">
+    <figure><img src="images/23-live-page.jpg" alt="Live page of a normal ride"><figcaption>A normal ride</figcaption></figure><figure><img src="images/24-live-page-alarm.jpg" alt="Live page during an alarm"><figcaption>During an alarm</figcaption></figure>
+    <div>
+      <h2>The live page</h2>
+      <p>The link in a message opens this page without an account. It ends when the person arrives, or after 4 hours without a sign from their phone. During an alarm it stays open.</p>
+      <p>Anyone with the link can see the page, so do not pass it on without need.</p>
+    </div>
+  </div>
+</section>
+
+<section id="operator">
+  <h1>Operator and admin</h1>
+  <p class="intro">The team gives out these accounts. Both roles have the same access today. They have no SOS or Panic button.</p>
+  <div class="shots">
+    <figure><img src="images/30-operator-alerts.jpg" alt="Alerts of everyone"><figcaption><b>Alerts</b> shows the open alarms and warnings of everyone.</figcaption></figure>
+    <figure><img src="images/31-operator-dangers.jpg" alt="Dangers with a PDF button"><figcaption><b>Dangers</b> has a button for the police report.</figcaption></figure>
+    <figure><img src="images/32-operator-pdf.jpg" alt="Options of the police report"><figcaption>Choose the area, time and level, then save the PDF.</figcaption></figure>
+  </div>
+  <h2>Alarms</h2>
+  <ol><li>Open the alarm and tap <b>See where they are</b>.</li><li>Look at the vehicle, the photos and the sound. Call 999 if needed and give the place.</li><li>Tap <b>It is over</b> only when someone has confirmed that the person is safe. This ends the alarm for every guardian too.</li></ol>
+  <h2>Danger reports</h2>
+  <p>You can edit and delete every report and comment. Remove reports that name or accuse a private person. The platform sends nothing to the police. You hand over the PDF yourself.</p>
+  <div class="note"><p>These accounts see the phone numbers, places, photos and sound of people in danger. Use a password that you use nowhere else, and never share an account.</p></div>
+</section>
+
+<section id="trouble">
+  <h1>When something does not work</h1>
+  <table><thead><tr><th style="width:36%">You see</th><th>Do this</th></tr></thead><tbody>
+    <tr><td>No live connection. Trying again.</td><td>Check your internet. Your locations are kept on the phone and sent later. If you need help, call</td></tr>
+    <tr><td>The ride does not start</td><td>Set your alarm PIN on the Profile page. If an old alarm is still on, end it with your PIN</td></tr>
+    <tr><td>An alarm says that nothing was sent</td><td>Call 999 or a guardian yourself. The app tries again when the internet returns</td></tr>
+    <tr><td>A guardian gets no push messages</td><td>They have to allow notifications in their browser. Support differs between phones, mainly on iPhones</td></tr>
+    <tr><td>The voice phrase does nothing</td><td>Keep the app open, allow the microphone and use English letters. Not every browser can listen</td></tr>
+    <tr><td>No battery warning</td><td>Many browsers, such as Safari and Firefox, do not tell the app about the battery</td></tr>
+    <tr><td>Location is off or wrong</td><td>Allow location for the site in your browser and switch on GPS</td></tr>
+    <tr><td>You forgot your PIN</td><td>Choose a new one on the Profile page with your account password</td></tr>
+    <tr><td>You forgot your password</td><td>There is no reset by email yet. Ask the team</td></tr>
+  </tbody></table>
+</section>
+
+<section id="how">
+  <h1>How it works</h1>
+  <p>Path Prohori has two programs: a React app that runs in the browser, and a Node.js server. They talk over HTTP and a live Socket.IO connection.</p>
+  <svg class="diagram" viewBox="0 0 700 330" font-family="Plus Jakarta Sans" font-size="13" fill="#0f1730" role="img" aria-label="Phones talk to the server, which uses a database and outside services">
+    <defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="#6c7a9e"/></marker></defs>
+    <g fill="#fde6ec"><rect x="0" y="20" width="185" height="58" rx="12"/><rect x="0" y="116" width="185" height="58" rx="12"/><rect x="0" y="212" width="185" height="58" rx="12"/></g>
+    <g font-weight="700"><text x="16" y="45">Commuter app</text><text x="16" y="141">Guardian, operator</text><text x="16" y="237">Live page</text></g>
+    <g fill="#4c5878" font-size="11.5"><text x="16" y="63">Rides, alarms, reports</text><text x="16" y="159">Alerts and live map</text><text x="16" y="255">Any browser, no account</text></g>
+    <rect x="272" y="90" width="160" height="110" rx="16" fill="#1d4ed8"/><g fill="#fff"><text x="352" y="128" text-anchor="middle" font-weight="700" font-size="15">Server</text><text x="352" y="150" text-anchor="middle" font-size="11.5">Node.js, Express</text><text x="352" y="167" text-anchor="middle" font-size="11.5">Socket.IO</text></g>
+    <rect x="272" y="256" width="160" height="58" rx="12" fill="#e2ebfe"/><text x="352" y="281" text-anchor="middle" font-weight="700">MongoDB</text><text x="352" y="299" text-anchor="middle" font-size="11.5" fill="#4c5878">All stored data</text>
+    <g fill="#edf2fc" stroke="#d4ddf0"><rect x="520" y="4" width="180" height="46" rx="10"/><rect x="520" y="60" width="180" height="46" rx="10"/><rect x="520" y="116" width="180" height="46" rx="10"/><rect x="520" y="172" width="180" height="46" rx="10"/><rect x="520" y="228" width="180" height="46" rx="10"/><rect x="520" y="284" width="180" height="46" rx="10"/></g>
+    <g font-weight="700" font-size="12"><text x="534" y="23">Twilio</text><text x="534" y="79">Resend</text><text x="534" y="135">Web Push</text><text x="534" y="191">Cloudinary</text><text x="534" y="247">Groq</text><text x="534" y="303">Map services</text></g>
+    <g fill="#4c5878" font-size="11"><text x="534" y="40">SMS and calls</text><text x="534" y="96">Email</text><text x="534" y="152">Notifications</text><text x="534" y="208">Photos and sound</text><text x="534" y="264">Assistant</text><text x="534" y="320">Addresses and roads</text></g>
+    <g fill="none" stroke="#6c7a9e" stroke-width="1.5"><g marker-start="url(#a)" marker-end="url(#a)"><path d="M189 49C232 49 228 122 268 122"/><path d="M189 145H268"/><path d="M189 241C232 241 228 168 268 168"/><path d="M352 204V252"/></g><path d="M432 145H476M476 27V307"/><g marker-end="url(#a)"><path d="M476 27H516"/><path d="M476 83H516"/><path d="M476 139H516"/><path d="M476 195H516"/><path d="M476 251H516"/><path d="M476 307H516"/></g></g>
+  </svg>
+  <table><thead><tr><th style="width:20%">Part</th><th>Built with</th></tr></thead><tbody>
+    <tr><td>App</td><td>React 18, Vite 5, Tailwind CSS 3, React Router 6, Leaflet with OpenStreetMap, Axios, Socket.IO client, jsPDF</td></tr>
+    <tr><td>Server</td><td>Node.js, Express 4, Socket.IO, Mongoose 8, node-cron, JSON Web Tokens, bcrypt</td></tr>
+    <tr><td>Hosting</td><td>Netlify for the app, Render for the server, MongoDB Atlas for the data</td></tr>
+  </tbody></table>
+  <h2>Main decisions</h2>
+  <ul><li><b>The server decides.</b> Checks for a lost signal, a wrong route or a long stop run on the server. A phone that is off or broken still leads to a warning.</li><li><b>Only chosen people hear about a commuter</b>, together with operators and admins.</li><li><b>An alarm goes out even when parts fail.</b> A failed email or address lookup does not stop the other messages.</li><li><b>Say only what is known.</b> A location is live, last known or missing. A message counts as sent only when the provider accepted it.</li></ul>
+  <h2>During a ride</h2>
+  <p>The phone sends its location every 30 seconds, or every 15 seconds when the person is marked unsafe or an alarm is on. Without internet it keeps the points and sends them later. The server looks at running rides every 15 seconds.</p>
+  <table><thead><tr><th style="width:24%">Check</th><th style="width:36%">Rule</th><th>What happens</th></tr></thead><tbody>
+    <tr><td>Left the route</td><td>More than 150 m from the planned road for 30 seconds</td><td>“Are you OK?” on the phone</td></tr>
+    <tr><td>Long stop</td><td>Within 20 m for 5 minutes</td><td>“Are you OK?” on the phone</td></tr>
+    <tr><td>No answer</td><td>2 minutes</td><td>Full alarm</td></tr>
+    <tr><td>Lost signal</td><td>Nothing from the phone for 2 minutes</td><td>Warning in the app and by push</td></tr>
+    <tr><td>Battery almost empty</td><td>5% or less, where the browser shares it</td><td>Alarm in the app, by push, SMS and email</td></tr>
+    <tr><td>Near a verified danger</td><td>Within 100 m of a verified danger with a high level</td><td>Marked unsafe, warning in the app</td></tr>
+    <tr><td>Safety zone</td><td>Entering or leaving a verified zone</td><td>Warning in the app</td></tr>
+  </tbody></table>
+  <h2>The way of an alarm</h2>
+  <ol class="flow"><li><b>Start.</b> The person presses Panic or says the phrase, and 10 seconds pass without a cancel.</li><li><b>Place.</b> The phone adds its position. Without a fresh one, the server uses the last known place and says how old it is.</li><li><b>Send.</b> The phone tries three times, and again when the internet returns.</li><li><b>Messages.</b> The server sends SMS, calls, email, push and the alert in the app at the same time.</li><li><b>Proof.</b> The screen shows how many messages were accepted. The phone then adds photos and sound.</li><li><b>End.</b> The person types the PIN, or a guardian, operator or admin closes the alarm.</li></ol>
+  <h2>Who gets what</h2>
+  <table class="c"><thead><tr><th style="width:32%">Event</th><th>In the app</th><th>Push</th><th>SMS</th><th>Call</th><th>Email</th></tr></thead><tbody>
+    <tr><td>Panic or voice phrase</td><td>All</td><td>All</td><td>Guardians</td><td>Guardians</td><td>All</td></tr>
+    <tr><td>No answer to “Are you OK?”</td><td>All</td><td>All</td><td>All</td><td>All</td><td>All</td></tr>
+    <tr><td>Battery almost empty</td><td>All</td><td>All</td><td>Guardians</td><td>No</td><td>Guardians</td></tr>
+    <tr><td>Lost signal</td><td>All</td><td>All</td><td>No</td><td>No</td><td>No</td></tr>
+    <tr><td>SOS, danger or safety zone</td><td>All</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
+  </tbody></table>
+  <p>“All” means guardians, operators and admins. Guardians without an account get SMS and calls only.</p>
+</section>
+
+<section id="data">
+  <h1>Data and security</h1>
+  <h2>What is stored, and for how long</h2>
+  <table><thead><tr><th style="width:36%">Data</th><th>Deleted</th></tr></thead><tbody>
+    <tr><td>Rides and their locations</td><td>48 hours after the start. A ride with an open alarm stays until the alarm is closed</td></tr>
+    <tr><td>Danger reports and pictures</td><td>At the time the author chose, at most 7 days after the report</td></tr>
+    <tr><td>Warnings</td><td>7 days after they were made, or 48 hours after they ended</td></tr>
+    <tr><td>Alarms, photos and sound</td><td>7 days after the alarm was closed</td></tr>
+    <tr><td>Accounts and guardian requests</td><td>Not automatically</td></tr>
+  </tbody></table>
+  <h2>Who can see what</h2>
+  <table class="c"><thead><tr><th style="width:30%">Information</th><th>Commuter</th><th>Guardians</th><th>Operators, admins</th><th>Live link</th></tr></thead><tbody>
+    <tr><td>Live location</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Until it ends</td></tr>
+    <tr><td>Name, phone, vehicle</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+    <tr><td>Alarms</td><td>Own</td><td>Yes</td><td>Yes</td><td>Only that there is one</td></tr>
+    <tr><td>Photos and sound</td><td>No</td><td>Yes</td><td>Yes</td><td>No</td></tr>
+    <tr><td>Past rides</td><td>Yes</td><td>No</td><td>No</td><td>No</td></tr>
+  </tbody></table>
+  <h2>How it is protected</h2>
+  <ul><li>Passwords and PINs are stored as bcrypt hashes. PINs are never sent to a phone.</li><li>After five wrong PINs there is a wait that grows from 30 seconds to 15 minutes.</li><li>Changing the password signs out every other phone.</li><li>Request limits protect sign-in, sign-up, search, uploads, the assistant and alarm routes.</li><li>A person is found only by the full email address or phone number.</li><li>Pictures are saved again when uploaded, which removes the location that phones write into photos.</li><li>Alarm recordings are stored locked. Each link to them ends after one hour.</li><li>Only the published app may call the server from a browser.</li></ul>
+  <h2 style="break-before:page;margin-top:0">Outside services</h2>
+  <table><thead><tr><th style="width:34%">Service</th><th>Gets</th></tr></thead><tbody>
+    <tr><td>MongoDB Atlas</td><td>All stored data</td></tr>
+    <tr><td>Cloudinary</td><td>Pictures and alarm recordings</td></tr>
+    <tr><td>Twilio, Resend</td><td>Phone numbers, email addresses and the words of alarm messages</td></tr>
+    <tr><td>Push services of the browsers</td><td>Encrypted push messages</td></tr>
+    <tr><td>Groq</td><td>Questions to the assistant, the person’s name and role, the current ride and nearby reports</td></tr>
+    <tr><td>OpenStreetMap, Nominatim, Photon, BigDataCloud, OSRM</td><td>The map area, searched places, chosen points, and the start and end of a ride</td></tr>
+    <tr><td>Speech service of the browser</td><td>In some browsers, sound from the microphone while the voice alarm listens</td></tr>
+  </tbody></table>
+</section>
+
+<section id="run">
+  <h1>Setup and publishing</h1>
+  <h2>Run it on your computer</h2>
+  <p>You need Node.js 20 or newer, npm and a MongoDB database.</p>
+  <pre>git clone https://github.com/saqlinehossain1/pathprohori.git
+cd pathprohori
+npm install
+npm run install:all</pre>
+  <p>Copy <code>server/.env.example</code> to <code>server/.env</code>, fill in at least <code>MONGO_URI</code> and <code>JWT_SECRET</code>, then start both parts:</p>
+  <pre>npm run dev</pre>
+  <p>The app opens at <code>http://localhost:5173</code> and the server at <code>http://localhost:5000</code>.</p>
+  <div class="note red"><p><b>Use accounts made for development.</b> With real Twilio or email settings, an alarm on your computer reaches real people.</p></div>
+  <h2>Settings of the server</h2>
+  <table><thead><tr><th style="width:42%">Name</th><th>For</th></tr></thead><tbody>
+    <tr><td><code>MONGO_URI</code>, <code>JWT_SECRET</code></td><td>Starting. The server stops without them</td></tr>
+    <tr><td><code>CLIENT_URL</code></td><td>Address of the app, without a slash at the end. Links in messages are built from it, so use one address</td></tr>
+    <tr><td><code>TWILIO_ACCOUNT_SID</code>, <code>TWILIO_AUTH_TOKEN</code>, <code>TWILIO_PHONE_NUMBER</code></td><td>SMS and calls</td></tr>
+    <tr><td><code>RESEND_API_KEY</code>, <code>RESEND_FROM</code></td><td>Email</td></tr>
+    <tr><td><code>VAPID_PUBLIC_KEY</code>, <code>VAPID_PRIVATE_KEY</code>, <code>VAPID_SUBJECT</code></td><td>Push</td></tr>
+    <tr><td><code>CLOUD_NAME</code>, <code>CLOUDINARY_API_KEY</code>, <code>CLOUDINARY_API_SECRET</code></td><td>Pictures and recordings</td></tr>
+    <tr><td><code>GROQ_API_KEY</code></td><td>Assistant</td></tr>
+  </tbody></table>
+  <p>The app needs <code>VITE_API_URL</code> and <code>VITE_SOCKET_URL</code> when it is built for publishing. Both are the address of the server.</p>
+  <h2>Publish</h2>
+  <table><thead><tr><th style="width:18%">Part</th><th>Steps</th></tr></thead><tbody>
+    <tr><td>Server</td><td>A Render Web Service with root directory <code>server</code>, build <code>npm install</code>, start <code>npm start</code> and health check <code>/api/health</code>. Run one instance, on a plan that does not sleep</td></tr>
+    <tr><td>App</td><td>Netlify, connected to the <code>main</code> branch. <code>netlify.toml</code> has the rest</td></tr>
+  </tbody></table>
+  <p>When a change touches both parts, publish the server first. Phones may still have the old app open.</p>
+  <h2>Maintenance</h2>
+  <p>Run these in the <code>server</code> folder. They work on the database in <code>MONGO_URI</code>.</p>
+  <table><thead><tr><th style="width:52%">Command</th><th>Does</th></tr></thead><tbody>
+    <tr><td><code>node src/resetPassword.js person@example.com</code></td><td>Gives an account a new password and shows it once</td></tr>
+    <tr><td><code>node src/movePins.js --save</code></td><td>Moves old PINs into the protected form. Needed once</td></tr>
+  </tbody></table>
+</section>
+
+<section id="api">
+  <h1>API and live events</h1>
+  <p>All routes begin with <code>/api</code> and use JSON. Signing in returns a token that works for 30 days. The app sends it as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+  <table><thead><tr><th style="width:24%">Group</th><th>What it does</th><th style="width:30%">Main routes</th></tr></thead><tbody>
+    <tr><td><code>/auth</code></td><td>Sign-up, sign-in, profile, password, PIN and phrase, the SOS status and push subscriptions</td><td><code>POST /login</code><br><code>GET /me</code><br><code>POST /safety-status</code></td></tr>
+    <tr><td><code>/guardians</code></td><td>Requests, answers, links and leaving</td><td><code>POST /requests</code><br><code>POST /requests/:id/answer</code><br><code>POST /link/:token</code></td></tr>
+    <tr><td><code>/trips</code></td><td>Rides, locations, safety checks, live links and the alarm of a ride</td><td><code>POST /</code><br><code>POST /:id/heartbeat</code><br><code>POST /:id/trigger-panic</code><br><code>GET /track/:token</code></td></tr>
+    <tr><td><code>/emergency</code></td><td>Alarms without a ride, closing alarms, photos and sound</td><td><code>POST /trigger</code><br><code>PUT /:id/resolve</code><br><code>GET /:id/evidence</code></td></tr>
+    <tr><td><code>/incidents</code></td><td>Danger reports, votes, comments and PDF data</td><td><code>GET /</code><br><code>POST /</code><br><code>POST /:id/vote</code></td></tr>
+    <tr><td><code>/notifications</code></td><td>Saved alerts</td><td><code>GET /</code><br><code>PATCH /read</code></td></tr>
+    <tr><td><code>/safety-zones</code></td><td>Zones with warnings. Operators and admins manage them</td><td><code>GET /</code><br><code>POST /</code></td></tr>
+    <tr><td><code>/geocode</code>, <code>/upload</code>, <code>/chat</code>, <code>/health</code></td><td>Places, pictures, the assistant and the server check</td><td><code>GET /geocode/search</code><br><code>POST /chat</code></td></tr>
+  </tbody></table>
+  <h2 style="break-before:page;margin-top:0">Live events</h2>
+  <p>The app joins a personal room with its token. A live page joins the room of one ride and gets no names or phone numbers through it.</p>
+  <table><thead><tr><th style="width:46%">Event</th><th>Meaning</th></tr></thead><tbody>
+    <tr><td><code>EMERGENCY_ALERT</code>, <code>EMERGENCY_RESOLVED</code></td><td>An alarm started or ended</td></tr>
+    <tr><td><code>LOCATION_UPDATED</code>, <code>TRIP_STATUS_UPDATED</code></td><td>A new location, or a new state of the ride</td></tr>
+    <tr><td><code>SAFETY_CHECK_REQUIRED</code></td><td>“Are you OK?” for the commuter</td></tr>
+    <tr><td><code>SIGNAL_LOSS_ALERT</code>, <code>SAFETY_WARNING</code></td><td>Warnings for guardians, operators and admins</td></tr>
+    <tr><td><code>COMMUTER_FEELING_UNSAFE</code>, <code>COMMUTER_MARKED_SAFE</code></td><td>The SOS button</td></tr>
+    <tr><td><code>GUARDIANS_CHANGED</code></td><td>A request was sent, answered or ended</td></tr>
+  </tbody></table>
+  <p>Every route with its fields, limits and errors is in the <a href="https://github.com/saqlinehossain1/pathprohori/blob/main/docs/api.md">API reference</a> on GitHub.</p>
+</section>
+
+<section id="quality">
+  <h1>Testing, limits and team</h1>
+  <h2>Testing</h2>
+  <p>The server has 76 automated tests for access, accounts, alarms, guardians, PINs and rides. They use a pretend database and pretend message services, so they send nothing. Run them with <code>node --test</code> in the <code>server</code> folder.</p>
+  <p>The screens of the app are checked by hand in a preview with sample data. The pictures in this document come from there.</p>
+  <div class="note red"><p><b>Not fully tested yet:</b> SMS, calls, email and push to real phones, and a whole ride with two people. Do this before anyone depends on the platform.</p></div>
+  <h2>Known limits</h2>
+  <table><thead><tr><th style="width:27%">Limit</th><th>Effect</th></tr></thead><tbody>
+    <tr><td>It is a web app</td><td>Phones stop it in the background or when locked. Locations then stop, and guardians get a lost signal warning</td></tr>
+    <tr><td>Voice alarm</td><td>Works only while the app is open, in browsers with speech recognition, with English letters</td></tr>
+    <tr><td>Battery and push</td><td>Depend on the browser, mainly on iPhones</td></tr>
+    <tr><td>One server instance</td><td>Live rooms and request limits are in the memory of one server</td></tr>
+    <tr><td>Free map services</td><td>Can be slow or refuse requests. A ride without a known road has no route check</td></tr>
+    <tr><td>Forgotten password</td><td>No reset by email yet</td></tr>
+    <tr><td>Safety zones</td><td>No page in the app yet. They are managed through the API</td></tr>
+  </tbody></table>
+  <h2>Team</h2>
+  <table><thead><tr><th>Name</th><th>Student ID</th><th>Role</th></tr></thead><tbody>
+    <tr><td>Md Saqline Hossain</td><td>23101243</td><td>Lead Developer</td></tr>
+    <tr><td>Badrunnaher Pantho</td><td>23101017</td><td>Concept and UI/UX Designer</td></tr>
+    <tr><td>Mehedi Hasan Shovon</td><td>22201850</td><td>Emergency Features Developer</td></tr>
+    <tr><td>Jamshedul Alam Khan Hridoy</td><td>22201680</td><td>Ride Safety Developer</td></tr>
+  </tbody></table>
+</section>
+</body>
+</html>

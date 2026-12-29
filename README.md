@@ -60,6 +60,7 @@ The sign-in page has two demo buttons, **Commuter** and **Guardian**. These acco
 
 | Document | For | Contents |
 |---|---|---|
+| [Complete documentation (PDF)](docs/handbook/Path-Prohori-documentation.pdf) | Everyone | The whole platform in one file, with pictures |
 | [User guide](docs/user-guide.md) | Commuters, guardians, operators | How to set up and use the app |
 | [Features](FEATURES.md) | Everyone | Each feature and its exact rules |
 | [Architecture](docs/architecture.md) | Developers | Parts of the system, folders and main flows |

@@ -40,6 +40,7 @@ Nobody can choose the operator or admin role when signing up. Operators and admi
 - Without internet the phone stores the locations and sends them when it is connected again.
 - Each ride has a live link that opens without an account. It ends on arrival, or after **4 hours** without a sign from the phone. It stays open while an alarm is on.
 - Ending a ride without an alarm needs no PIN.
+- The **Arrival alarm** starts the Panic countdown when its time is up. It runs only while the ride page is open.
 
 ## Automatic checks during a ride
 
