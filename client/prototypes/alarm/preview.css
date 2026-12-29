@@ -1,0 +1,7 @@
+@import '../../src/index.css';
+@config './tailwind.config.js';
+
+
+/* The sheet overlaps the map a little, so the map's own button and credit sit above it. */
+.lift button[aria-label='Center the map'] { bottom: 2.25rem; }
+.lift a[href*='openstreetmap'] { bottom: 1.5rem; }

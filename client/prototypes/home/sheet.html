@@ -1,0 +1,4 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;padding:20px;display:grid;grid-template-columns:repeat(var(--n),390px);gap:20px;background:#cfdcd5;width:max-content"><script>
+const q=new URLSearchParams(location.search),v=q.get('v').split(','),s=q.get('s').split(',');document.body.style.setProperty('--n',q.get('n')||s.length);
+for(const a of v)for(const b of s){const f=document.createElement('iframe');f.src=`home.html?v=${a}&s=${b}${q.get('x')||''}`;f.style='width:390px;height:844px;border:0';document.body.append(f)}
+</script>

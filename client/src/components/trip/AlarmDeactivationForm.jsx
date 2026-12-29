@@ -1,93 +1,84 @@
-import React, { useState } from 'react';
-import { KeyRound } from 'lucide-react';
+import React, { useContext, useId, useState } from 'react';
+import { AlertTriangle, Loader2 } from 'lucide-react';
+import { AuthContext } from '../../context/AuthContext';
+import { cn } from '../../utils/cn';
+import { explainAlarmPin, explainRidePin, isPinMissing } from '../../utils/secretErrors';
+import { MakePin } from '../setup/SecretFields';
 
-// Dual-PIN Silent Duress Deactivation entry UI.
-// Intentionally shows nothing beyond a plain PIN field - no "Fake PIN" / "Duress PIN"
-// hint is ever rendered here, since this is the screen a criminal may be watching.
-export const AlarmDeactivationForm = ({ onDeactivate, loading = false, variant = 'light' }) => {
+/**
+ * Turns the alarm off with a PIN, using the phone's own number keys. It sends itself at the fourth digit.
+ * Someone may be watching this screen: it must look and act the same for every accepted PIN, and never
+ * mention that there is more than one. isQuiet leaves out every word about an alarm.
+ */
+export const AlarmDeactivationForm = ({ onDeactivate, loading = false, isQuiet = false }) => {
+  const { user, setUser } = useContext(AuthContext);
+  const id = useId();
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const isDark = variant === 'dark';
   const isBusy = loading || isSubmitting;
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!/^\d{4}$/.test(pin)) {
-      setError('Enter your 4-digit PIN.');
-      return;
-    }
+  const submit = async (value) => {
+    setIsSubmitting(true);
     try {
-      setIsSubmitting(true);
-      setError('');
-      if (typeof onDeactivate === 'function') {
-        await onDeactivate(pin);
-      }
-      setPin('');
-    } catch (err) {
-      setError(err?.response?.data?.message || 'Incorrect PIN. Please try again.');
-      setPin('');
+      await onDeactivate(value);
+    } catch (problem) {
+      if (isPinMissing(problem)) setUser((now) => ({ ...now, hasNormalPin: false }));
+      else setError((isQuiet ? explainRidePin : explainAlarmPin)(problem));
     } finally {
+      setPin('');
       setIsSubmitting(false);
     }
   };
 
-  return (
-    <form onSubmit={handleSubmit} className="space-y-3">
-      <div className="space-y-1.5">
-        <label
-          className={`block text-xs font-bold uppercase tracking-wider font-display ${
-            isDark ? 'text-rose-200' : 'text-slate-700'
-          }`}
-        >
-          Enter PIN to deactivate
-        </label>
-        <input
-          type="password"
-          inputMode="numeric"
-          maxLength="4"
-          autoComplete="off"
-          placeholder="••••"
-          value={pin}
-          disabled={isBusy}
-          onChange={(e) => {
-            setPin(e.target.value.replace(/\D/g, ''));
-            if (error) setError('');
-          }}
-          className={`w-full px-4 py-3.5 rounded-2xl text-center text-lg tracking-[0.6em] font-black focus:outline-none focus:ring-2 transition-all duration-200 disabled:opacity-60 disabled:cursor-not-allowed ${
-            isDark
-              ? 'bg-slate-950/60 border border-white/20 text-white placeholder:text-white/30 focus:ring-rose-400/40 focus:border-rose-400'
-              : 'bg-slate-50 border border-slate-200 text-slate-900 placeholder:text-slate-400 focus:ring-rose-500/20 focus:border-rose-500 focus:bg-white'
-          } ${error ? (isDark ? 'border-rose-400' : 'border-rose-500 ring-2 ring-rose-500/20') : ''}`}
-          required
-        />
-        {error && (
-          <p className={`text-xs font-semibold mt-1 ${isDark ? 'text-rose-300' : 'text-rose-600'}`}>
-            {error}
-          </p>
-        )}
-      </div>
+  const change = (event) => {
+    if (isBusy) return;
+    const value = event.target.value.replace(/\D/g, '').slice(0, 4);
+    setPin(value);
+    setError('');
+    if (value.length === 4) submit(value);
+  };
 
-      <button
-        type="submit"
-        disabled={isBusy || pin.length !== 4}
-        className={`w-full py-3.5 rounded-2xl text-sm font-black transition-all duration-200 flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50 disabled:pointer-events-none cursor-pointer font-display ${
-          isDark
-            ? 'bg-white text-rose-700 hover:bg-rose-50 shadow-lg'
-            : 'bg-gradient-to-r from-rose-600 via-rose-500 to-rose-600 hover:from-rose-500 hover:to-rose-700 text-white shadow-md shadow-rose-950/20'
-        }`}
-      >
+  if (!user?.hasNormalPin) {
+    return <MakePin intro={isQuiet ? 'You have no PIN yet. Make one.' : 'Safe now? You have no PIN yet. Make one to turn the alarm off.'} action={isQuiet ? 'Save PIN' : 'Turn alarm off'} onMade={submit} />;
+  }
+
+  return (
+    <div>
+      <label htmlFor={id} className="block text-center text-lead font-bold">
+        {isQuiet ? 'Enter your PIN' : 'Safe now? Enter your PIN'}
+      </label>
+      {/* readOnly, not disabled, so the phone keeps its keyboard open after a wrong PIN. */}
+      <input
+        id={id}
+        type="password"
+        inputMode="numeric"
+        autoComplete="off"
+        maxLength={4}
+        value={pin}
+        readOnly={isBusy}
+        onChange={change}
+        aria-invalid={error ? 'true' : undefined}
+        aria-describedby={`${id}-note`}
+        className="my-3 block h-16 w-full rounded-control border-[1.5px] border-edge bg-surface text-center indent-[0.5em] text-[2rem] tracking-[0.5em] text-ink transition-[border-color,box-shadow] duration-quick focus-visible:border-primary focus-visible:shadow-[0_0_0_4px_rgb(var(--c-primary)/0.18)] focus-visible:outline-none aria-[invalid=true]:border-danger"
+      />
+      <p id={`${id}-note`} role="status" className={cn('flex min-h-6 items-center justify-center gap-1.5 text-center text-small', error ? 'font-bold text-danger' : 'text-muted')}>
         {isBusy ? (
-          <span className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
+          <>
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+            Checking PIN
+          </>
+        ) : error ? (
+          <>
+            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {error}
+          </>
         ) : (
-          <KeyRound className="w-4 h-4" />
+          !isQuiet && 'The alarm stops after the 4th digit.'
         )}
-        <span>{isBusy ? 'Verifying PIN...' : 'Deactivate'}</span>
-      </button>
-    </form>
+      </p>
+    </div>
   );
 };
 
 export default AlarmDeactivationForm;
-

@@ -1,42 +1,47 @@
-import React, { useState } from 'react';
+import React, { useContext, useState } from 'react';
+import { AuthContext } from '../../context/AuthContext';
+import { explainRidePin, isPinMissing } from '../../utils/secretErrors';
 import Modal from '../common/Modal';
 import Input from '../common/Input';
 import Button from '../common/Button';
-import { KeyRound, ShieldAlert } from 'lucide-react';
+import { MakePin } from '../setup/SecretFields';
 
 export const DuressPinModal = ({
   isOpen,
   onClose,
   onDeactivate,
   loading = false,
-  title = 'Emergency Mode Active — Enter PIN',
+  title = 'Enter your PIN',
   description,
 }) => {
+  const { user, setUser } = useContext(AuthContext);
   const [pinInput, setPinInput] = useState('');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const isBusy = loading || isSubmitting;
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!/^\d{4}$/.test(pinInput)) {
-      setError('Enter your 4-digit PIN.');
-      return;
-    }
+  const send = async (pin) => {
     try {
       setError('');
       setIsSubmitting(true);
       if (typeof onDeactivate === 'function') {
-        await onDeactivate(pinInput);
+        await onDeactivate(pin);
       }
       setPinInput('');
     } catch (err) {
-      setError(err?.response?.data?.message || 'Incorrect PIN. Please try again.');
+      if (isPinMissing(err)) setUser((now) => ({ ...now, hasNormalPin: false }));
+      else setError(explainRidePin(err));
       setPinInput('');
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (/^\d{4}$/.test(pinInput)) send(pinInput);
+    else setError('Enter your 4-digit PIN.');
   };
 
   const handleClose = () => {
@@ -47,19 +52,23 @@ export const DuressPinModal = ({
     }
   };
 
+  if (isOpen && !user?.hasNormalPin) {
+    return (
+      <Modal isOpen onClose={handleClose} title={title}>
+        <MakePin intro="You have no PIN yet. Make one to finish." action={title} onMade={send} />
+      </Modal>
+    );
+  }
+
   return (
     <Modal isOpen={isOpen} onClose={handleClose} title={title}>
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl flex items-center gap-3 text-rose-800 text-xs font-semibold">
-          <ShieldAlert className="w-5 h-5 text-rose-600 flex-shrink-0" />
-          <span>
-            {description || 'Enter your 4-digit PIN.'}
-          </span>
-        </div>
+        <p className="text-muted">{description || 'Enter your 4-digit PIN.'}</p>
 
         <Input
-          label="Enter 4-Digit PIN"
+          label="PIN"
           type="password"
+          autoComplete="off"
           inputMode="numeric"
           maxLength="4"
           placeholder="••••"
@@ -70,7 +79,7 @@ export const DuressPinModal = ({
             if (error) setError('');
           }}
           error={error}
-          className="text-center text-lg tracking-[0.6em] font-black"
+          className="text-center text-title tracking-[0.6em]"
           required
         />
 
@@ -78,10 +87,10 @@ export const DuressPinModal = ({
           type="submit"
           loading={isBusy}
           disabled={isBusy || pinInput.length !== 4}
-          className="w-full py-3.5 font-bold shadow-md shadow-rose-950/20"
+          loadingText="Checking"
+          className="w-full"
         >
-          {!isBusy && <KeyRound className="w-4 h-4 mr-2" />}
-          <span>{isBusy ? 'Verifying PIN...' : 'Confirm & Submit PIN'}</span>
+          Confirm
         </Button>
       </form>
     </Modal>

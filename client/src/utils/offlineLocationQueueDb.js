@@ -79,6 +79,8 @@ export const removeQueuedPoints = async (ids) => {
   }
 };
 
+export const clearQueuedPoints = async () => removeQueuedPoints((await getAllQueuedPoints()).map(({ id }) => id));
+
 export const getQueueCount = async () => {
   const points = await getAllQueuedPoints();
   return points.length;

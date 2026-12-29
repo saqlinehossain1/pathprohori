@@ -12,7 +12,23 @@ function urlBase64ToUint8Array(base64String) {
   return outputArray;
 }
 
-export const subscribeToWebPushNotifications = async (vapidPublicKey) => {
+const isSameKey = (used, key) => {
+  const wanted = urlBase64ToUint8Array(key);
+  const old = new Uint8Array(used || []);
+  return old.length === wanted.length && old.every((byte, i) => byte === wanted[i]);
+};
+
+/** This phone's own push address, or undefined. */
+export const getPushEndpoint = async () => {
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    return (await registration?.pushManager?.getSubscription())?.endpoint;
+  } catch {
+    return undefined;
+  }
+};
+
+export const subscribeToWebPushNotifications = async () => {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
     console.warn('Web Push Notifications are not supported by this browser.');
     return { success: false, reason: 'unsupported' };
@@ -30,17 +46,19 @@ export const subscribeToWebPushNotifications = async (vapidPublicKey) => {
     const registration = await navigator.serviceWorker.register('/sw.js');
     await navigator.serviceWorker.ready;
 
-    // 3. Obtain Push Subscription using VAPID Key
-    const keyToUse =
-      vapidPublicKey ||
-      'BKENHtGxGnZDHrOj2sd7ISf1xs_FkRqw7rBz7r0Y23SjUzFgotSCglNNkLcV3jUv2iOHWprPVzydRaUtYcqU-tY';
+    // 3. A subscription only works with the key it was made with. When the server has a new key, subscribe again.
+    const key = await authApi.getPushKey();
+    if (!key) return { success: false, reason: 'not_configured' };
 
     let subscription = await registration.pushManager.getSubscription();
+    if (subscription && !isSameKey(subscription.options.applicationServerKey, key)) {
+      await subscription.unsubscribe();
+      subscription = null;
+    }
     if (!subscription) {
-      const convertedKey = urlBase64ToUint8Array(keyToUse);
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: convertedKey,
+        applicationServerKey: urlBase64ToUint8Array(key),
       });
     }
 

@@ -1,389 +1,235 @@
-import React, { useState, useEffect, useContext, useMemo } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { SocketContext } from '../../context/SocketContext';
+import { AlertTriangle, Clock, Image, LocateOff, MapPin, Minus, Navigation, Phone, Radio } from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
-import {
-  Siren,
-  PhoneCall,
-  X,
-  Navigation,
-  Car,
-  User,
-  MapPin,
-  Camera,
-  HardDrive,
-  Map as MapIcon
-} from 'lucide-react';
-import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
-import L from 'leaflet';
+import { SocketContext } from '../../context/SocketContext';
+import { useDialog } from '../../hooks/useDialog';
+import { usePlaceName } from '../../hooks/usePlaceName';
+import { ago } from '../../utils/ago';
+import { cn } from '../../utils/cn';
+import { KINDS } from '../alerts/alertKinds';
+import Button from '../common/Button';
+import Modal from '../common/Modal';
+import HomeMap from '../home/HomeMap';
 import EvidenceLockerViewer from './EvidenceLockerViewer';
 
-// Helper to fix grey tiles inside a modal
-const MapResizer = ({ bounds }) => {
-  const map = useMap();
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      try {
-        map.invalidateSize();
-        if (bounds && Array.isArray(bounds) && bounds.length > 1) {
-          map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
-        }
-      } catch (e) {
-        console.warn('MapResizer error:', e);
-      }
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [map, bounds]);
-  return null;
+// Older than this, a position is shown as "last seen", not as live.
+const LIVE_FOR_MS = 3 * 60 * 1000;
+// Alarms that the phone or the server sent, not the person.
+const AUTOMATIC = {
+  BATTERY_CRITICAL: KINDS.battery.says,
+  ROUTE_DEVIATION: KINDS.route.says,
+  UNEXPECTED_STOP: KINDS.stop.says,
+};
+const RED_MARKS = { '--c-primary': 'var(--c-sos)' };
+const ACTION =
+  'flex min-w-0 flex-1 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-control px-3 text-center font-bold transition-transform duration-quick ease-settle active:scale-[0.96]';
+
+const Face = ({ person, className }) => {
+  const [hasFailed, setHasFailed] = useState(false);
+  useEffect(() => setHasFailed(false), [person.avatarUrl]);
+  return (
+    <span className={cn('grid shrink-0 place-items-center overflow-hidden rounded-full border-[3px] border-white bg-logo-petal text-title text-logo-wine', className)} aria-hidden="true">
+      {person.avatarUrl && !hasFailed ? (
+        <img src={person.avatarUrl} alt="" onError={() => setHasFailed(true)} className="h-full w-full object-cover object-[50%_25%]" />
+      ) : (
+        [...person.name][0]?.toUpperCase()
+      )}
+    </span>
+  );
 };
 
-export const GuardianEmergencyModal = () => {
-  const {
-    socket,
-    latestEmergencyAlert,
-    showGuardianModal,
-    closeGuardianEmergencyModal
-  } = useContext(SocketContext);
-  const { user } = useContext(AuthContext);
+const CallThem = ({ person, className }) => (
+  <a href={`tel:${person.phone}`} className={cn(ACTION, 'sheen min-h-urgent bg-primary text-lead text-primary-on', className)}>
+    <Phone className="h-5 w-5 shrink-0" aria-hidden="true" />
+    <span className="truncate">Call {person.name}</span>
+  </a>
+);
 
-  const [livePos, setLivePos] = useState(null);
+/** Where the person is, newest first, with the time it was true. */
+const usePosition = (alert, socket) => {
+  const [live, setLive] = useState(null);
 
   // A position from an earlier alert must not show up on this one.
-  useEffect(() => {
-    setLivePos(null);
-  }, [latestEmergencyAlert?.tripId]);
-  const [roadRoutePoints, setRoadRoutePoints] = useState([]);
-  const [activeTab, setActiveTab] = useState('map'); // 'map' | 'evidence'
+  useEffect(() => setLive(null), [alert?.tripId]);
 
-  // Live heartbeat position update
   useEffect(() => {
-    if (!socket || !latestEmergencyAlert) return;
-    const handleHeartbeat = (data) => {
-      if (
-        data &&
-        String(data.tripId) === String(latestEmergencyAlert.tripId) &&
-        typeof data.latitude === 'number' &&
-        typeof data.longitude === 'number' &&
-        !isNaN(data.latitude) &&
-        !isNaN(data.longitude)
-      ) {
-        setLivePos({ lat: data.latitude, lng: data.longitude });
-      }
+    if (!socket || !alert?.tripId) return undefined;
+    const onMove = (data) => {
+      if (String(data?.tripId) !== String(alert.tripId)) return;
+      if (Number.isFinite(data.latitude) && Number.isFinite(data.longitude)) setLive({ at: [data.latitude, data.longitude], time: Date.now() });
     };
-    socket.on('LOCATION_UPDATED', handleHeartbeat);
-    return () => socket.off('LOCATION_UPDATED', handleHeartbeat);
-  }, [socket, latestEmergencyAlert]);
+    socket.on('LOCATION_UPDATED', onMove);
+    return () => socket.off('LOCATION_UPDATED', onMove);
+  }, [socket, alert?.tripId]);
 
-  // Validated coordinates
-  const startLatLng = useMemo(() => {
-    const lat = latestEmergencyAlert?.startCoords?.lat;
-    const lng = latestEmergencyAlert?.startCoords?.lng;
-    return typeof lat === 'number' && typeof lng === 'number' && !isNaN(lat) && !isNaN(lng)
-      ? [lat, lng]
-      : null;
-  }, [latestEmergencyAlert]);
+  if (live) return live;
+  const { latitude, longitude, recordedAt, source } = alert?.location || {};
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+  // An old place without a time must not pass for a live one.
+  const time = recordedAt || (source === 'LAST_KNOWN' ? null : alert.timestamp);
+  return { at: [latitude, longitude], time: time ? new Date(time).getTime() : null };
+};
 
-  const destLatLng = useMemo(() => {
-    const lat = latestEmergencyAlert?.destinationCoords?.lat;
-    const lng = latestEmergencyAlert?.destinationCoords?.lng;
-    return typeof lat === 'number' && typeof lng === 'number' && !isNaN(lat) && !isNaN(lng)
-      ? [lat, lng]
-      : null;
-  }, [latestEmergencyAlert]);
+const Alert = ({ alert, person, socket, now, onHide }) => {
+  const [showEvidence, setShowEvidence] = useState(false);
+  const position = usePosition(alert, socket);
+  const place = usePlaceName(position?.at);
+  const isForced = alert.status === 'DURESS' || alert.alertType === 'SILENT_DURESS';
+  const isLive = Boolean(position?.time) && now - position.time < LIVE_FOR_MS;
+  const PlaceIcon = !position ? LocateOff : isLive ? MapPin : Clock;
+  const ride = [alert.vehicleColor, alert.vehicleType, alert.destination && `to ${alert.destination}`].filter(Boolean).join(' ');
+  const canCall = person.phone && !isForced;
+  const call999 = (
+    <a href="tel:999" className={cn(ACTION, 'sheen bg-sos text-sos-on', canCall ? 'min-h-control' : 'min-h-urgent text-lead')}>
+      <Phone className="h-5 w-5 shrink-0" aria-hidden="true" />
+      Call 999
+    </a>
+  );
+  const link = 'flex min-h-touch cursor-pointer items-center gap-2 text-small font-semibold text-primary';
 
-  const commuterLatLng = useMemo(() => {
-    if (livePos && typeof livePos.lat === 'number' && !isNaN(livePos.lat)) {
-      return [livePos.lat, livePos.lng];
-    }
-    const { latitude, longitude } = latestEmergencyAlert?.location || {};
-    return Number.isFinite(latitude) && Number.isFinite(longitude) ? [latitude, longitude] : null;
-  }, [livePos, latestEmergencyAlert]);
-
-  const isLivePosition = Boolean(livePos) || latestEmergencyAlert?.location?.source === 'LIVE';
-  const mapCenter = commuterLatLng || startLatLng || destLatLng;
-
-  // Fetch OSRM road-following route
-  useEffect(() => {
-    if (!startLatLng || !destLatLng) return undefined;
-    let isMounted = true;
-    const fetchRoute = async () => {
-      try {
-        const [sLat, sLng] = startLatLng;
-        const [dLat, dLng] = destLatLng;
-        const res = await fetch(
-          `https://router.project-osrm.org/route/v1/driving/${sLng},${sLat};${dLng},${dLat}?overview=full&geometries=geojson`
-        );
-        const data = await res.json();
-        if (isMounted && data?.routes?.[0]) {
-          const coords = data.routes[0].geometry.coordinates
-            .map((c) => [c[1], c[0]])
-            .filter((pt) => Array.isArray(pt) && pt.length >= 2 && typeof pt[0] === 'number' && !isNaN(pt[0]));
-          setRoadRoutePoints(coords);
-        }
-      } catch (err) {
-        console.error('OSRM route fetch error:', err);
-      }
-    };
-    fetchRoute();
-    return () => { isMounted = false; };
-  }, [startLatLng, destLatLng]);
-
-  const activePolyline = useMemo(() => {
-    const raw = roadRoutePoints.length > 0 ? roadRoutePoints : [startLatLng, commuterLatLng, destLatLng];
-    return raw.filter(
-      (pt) => Array.isArray(pt) && pt.length >= 2 && typeof pt[0] === 'number' && typeof pt[1] === 'number' && !isNaN(pt[0]) && !isNaN(pt[1])
-    );
-  }, [roadRoutePoints, startLatLng, commuterLatLng, destLatLng]);
-
-  const mapBounds = useMemo(() => {
-    return activePolyline;
-  }, [activePolyline]);
-
-  // Lazy icon creation (must be inside component)
-  const startIcon = useMemo(() => L.divIcon({
-    className: 'custom-start-marker',
-    html: `<div style="background-color:#10B981;width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:white;border:3px solid white;box-shadow:0 4px 10px rgba(0,0,0,0.3)"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg></div>`,
-    iconSize: [34, 34],
-    iconAnchor: [17, 34],
-  }), []);
-
-  const destIcon = useMemo(() => L.divIcon({
-    className: 'custom-dest-marker',
-    html: `<div style="background-color:#E11D48;width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:white;border:3px solid white;box-shadow:0 4px 10px rgba(0,0,0,0.3)"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg></div>`,
-    iconSize: [34, 34],
-    iconAnchor: [17, 34],
-  }), []);
-
-  const commuterIcon = useMemo(() => {
-    const name = latestEmergencyAlert?.commuterName || 'Commuter';
-    const avatarUrl = latestEmergencyAlert?.avatarUrl;
-    const initial = typeof name === 'string' && name.trim().length > 0 ? name.trim().charAt(0).toUpperCase() : 'C';
-    const avatarContent = avatarUrl
-      ? `<img src="${avatarUrl}" alt="${name}" style="width:40px;height:40px;border-radius:50%;object-fit:cover;border:3px solid white;box-shadow:0 4px 12px rgba(0,0,0,0.4)" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'" /><div style="display:none;width:40px;height:40px;border-radius:50%;background:#E11D48;color:white;font-weight:900;border:3px solid white;align-items:center;justify-content:center;font-family:sans-serif;font-size:15px">${initial}</div>`
-      : `<div style="width:40px;height:40px;border-radius:50%;background:#E11D48;color:white;font-weight:900;border:3px solid white;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(0,0,0,0.4);font-family:sans-serif;font-size:15px">${initial}</div>`;
-    return L.divIcon({
-      className: 'custom-commuter-avatar',
-      html: `
-        <div style="position:relative;width:40px;height:40px">
-          <div style="position:absolute;inset:-5px;border-radius:50%;background:rgba(225,29,72,0.5);animation:ping 1s infinite"></div>
-          ${avatarContent}
-        </div>`,
-      iconSize: [40, 40],
-      iconAnchor: [20, 20],
-    });
-  }, [latestEmergencyAlert?.commuterName, latestEmergencyAlert?.avatarUrl]);
-
-  if (!showGuardianModal || !latestEmergencyAlert || (user && String(user._id) === String(latestEmergencyAlert.commuterId))) {
-    return null;
-  }
-
-  const commuterName = latestEmergencyAlert.commuterName || 'Commuter';
-  const commuterPhone = latestEmergencyAlert.commuterPhone || '';
-  const vehicleType = latestEmergencyAlert.vehicleType || 'Vehicle';
-  const numberPlate = latestEmergencyAlert.numberPlate || '';
-  const destination = latestEmergencyAlert.destination || 'In Transit';
-
-  return createPortal(
-    <div className="fixed inset-0 z-[10000] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="max-w-lg w-full bg-white border border-slate-200 rounded-3xl shadow-2xl overflow-hidden">
-
-        {/* Compact Red Alert Header */}
-        <div className="bg-rose-600 px-5 py-3.5 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <Siren className="w-5 h-5 text-white animate-pulse" />
-            <div>
-              <p className="text-white font-black text-sm font-display tracking-tight">Emergency SOS Signal</p>
-              <p className="text-rose-200 text-[10px] font-medium">Live commuter distress alert</p>
-            </div>
+  return (
+    <div className="flex h-full flex-col overflow-y-auto bg-page text-ink">
+      <div className="bg-sos px-4 pb-4 pt-[max(1rem,env(safe-area-inset-top))] text-sos-on">
+        <div className="flex items-center gap-3">
+          <Face person={person} className="h-16 w-16" />
+          <div className="min-w-0 flex-1">
+            <h2 id="guardian-alert-title" className="text-title">
+              {/* The name may be cut short. What is wrong never is. */}
+              <span className="block truncate">{person.name}</span> {isForced ? 'may be in danger' : AUTOMATIC[alert.alertType] || 'needs help'}
+            </h2>
+            <p>Alarm sent {ago(alert.timestamp, now)}</p>
           </div>
-          <button
-            onClick={closeGuardianEmergencyModal}
-            className="p-1.5 rounded-xl text-white/70 hover:text-white hover:bg-white/15 transition-all cursor-pointer"
-            title="Minimize — reopen from header"
-          >
-            <X className="w-4 h-4" />
+          <button type="button" onClick={onHide} aria-label="Make smaller. It stays at the top of the page." className="grid h-11 w-11 shrink-0 cursor-pointer place-items-center rounded-full focus-visible:outline-white">
+            <Minus className="h-6 w-6" aria-hidden="true" />
           </button>
         </div>
+        {isForced && (
+          <p className="mt-3 flex gap-2 rounded-control bg-hazard p-3 text-small font-semibold text-hazard-on">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+            Someone may be forcing them to look safe. Do not call or text this phone. Call 999.
+          </p>
+        )}
+      </div>
 
-        {/* Commuter + Vehicle Info */}
-        <div className="px-5 pt-3 pb-2 grid grid-cols-2 gap-3 text-xs">
-          <div className="space-y-0.5">
-            <p className="text-[10px] font-extrabold uppercase text-slate-400 font-display">Commuter</p>
-            <p className="font-extrabold text-slate-900 text-sm font-display">{commuterName}</p>
-            {commuterPhone && <p className="text-slate-500 font-mono">{commuterPhone}</p>}
-          </div>
-          <div className="space-y-0.5">
-            <p className="text-[10px] font-extrabold uppercase text-slate-400 font-display">Vehicle / Destination</p>
-            <p className="font-extrabold text-slate-900 text-sm font-display truncate">
-              {vehicleType} {numberPlate ? `(${numberPlate})` : ''}
-            </p>
-            <p className="text-slate-500 truncate">{destination}</p>
-          </div>
-        </div>
-
-        {/* View Switcher Tabs: Live GPS Map vs Evidence Locker */}
-        <div className="px-5 pb-3">
-          <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-2xl border border-slate-200">
-            <button
-              type="button"
-              onClick={() => setActiveTab('map')}
-              className={`py-2 px-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer font-display ${
-                activeTab === 'map'
-                  ? 'bg-white text-slate-900 shadow-sm border border-slate-200/80'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <MapIcon className="w-3.5 h-3.5 text-rose-500" />
-              <span>Live GPS Route</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('evidence')}
-              className={`py-2 px-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer font-display ${
-                activeTab === 'evidence'
-                  ? 'bg-white text-slate-900 shadow-sm border border-slate-200/80'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <HardDrive className="w-3.5 h-3.5 text-amber-500" />
-              <span>Evidence Locker</span>
-              {latestEmergencyAlert?.evidence?.photos?.length > 0 && (
-                <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-              )}
-            </button>
-          </div>
-        </div>
-
-        {/* Tab Content 1: Live Map */}
-        {activeTab === 'map' && (
-          <div className="px-5 pb-4">
-            <div className="h-56 rounded-2xl overflow-hidden border border-slate-200 relative">
-              {mapCenter ? (
-              <MapContainer
-                key={latestEmergencyAlert?.tripId || 'sos-map'}
-                center={mapCenter}
-                zoom={13}
-                scrollWheelZoom={false}
-                className="w-full h-full"
-              >
-                <TileLayer
-                  attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                  url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                />
-                <MapResizer bounds={mapBounds} />
-
-                {/* Route Outer Glow + Inner Line — matches commuter map exactly */}
-                {activePolyline.length > 1 && (
-                  <>
-                    <Polyline positions={activePolyline} pathOptions={{ color: '#F43F5E', weight: 8, opacity: 0.35 }} />
-                    <Polyline positions={activePolyline} pathOptions={{ color: '#E11D48', weight: 5, opacity: 0.9, dashArray: '10, 6' }} />
-                  </>
-                )}
-
-                {startLatLng && (
-                <Marker position={startLatLng} icon={startIcon}>
-                  <Popup><span className="text-xs font-bold text-emerald-700">Start Location</span></Popup>
-                </Marker>
-                )}
-
-                {destLatLng && (
-                <Marker position={destLatLng} icon={destIcon}>
-                  <Popup><span className="text-xs font-bold text-rose-700">Destination: {destination}</span></Popup>
-                </Marker>
-                )}
-
-                {commuterLatLng && (
-                <Marker position={commuterLatLng} icon={commuterIcon} zIndexOffset={1000}>
-                  <Popup>
-                    <div className="p-1 text-center">
-                      <p className="text-xs font-black text-rose-600">🚨 {commuterName}</p>
-                      <p className="text-[10px] text-slate-500 font-mono">{isLivePosition ? 'Live GPS' : 'Last known position'}</p>
-                    </div>
-                  </Popup>
-                </Marker>
-                )}
-              </MapContainer>
-              ) : (
-                <div className="w-full h-full flex items-center justify-center p-4 text-center text-xs font-bold text-slate-600">
-                  Location not available yet. Call the commuter.
-                </div>
-              )}
-
-              {/* Live Route Badge — bottom left */}
-              <div className="absolute bottom-3 left-3 z-[400] bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/10 text-[10px] font-extrabold text-white flex items-center gap-1.5 shadow-md font-display">
-                <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-                <span>
-                  {isLivePosition
-                    ? 'Showing live position'
-                    : commuterLatLng
-                    ? 'Showing last known position'
-                    : 'Position not available'}
-                </span>
-              </div>
-            </div>
+      <div className="min-h-[110px] flex-1" style={RED_MARKS}>
+        {position ? (
+          <HomeMap person={person} you={position.at} isLive={isLive} isFaded={!isLive} follow topInset={40} />
+        ) : (
+          <div className="streets grid h-full place-content-center justify-items-center gap-2 bg-tint px-8 py-4 text-center text-muted">
+            <LocateOff className="h-8 w-8" aria-hidden="true" />
+            <p>No location yet. It shows here when their phone sends one.</p>
           </div>
         )}
+      </div>
 
-        {/* Tab Content 2: Evidence Locker */}
-        {activeTab === 'evidence' && (
-          <div className="px-5 pb-4 max-h-[380px] overflow-y-auto custom-scrollbar">
-            <EvidenceLockerViewer
-              emergencyId={latestEmergencyAlert?.emergencyId || latestEmergencyAlert?._id || latestEmergencyAlert?.id}
-              initialEvidence={latestEmergencyAlert?.evidence}
-              isLive={true}
-            />
+      <div className="shrink-0 space-y-3 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="flex items-start gap-3">
+          <PlaceIcon className="mt-0.5 h-6 w-6 shrink-0 text-sos" aria-hidden="true" />
+          <p className="min-w-0">
+            <b className="line-clamp-2 break-words">{position ? place || 'Place on the map' : 'Location not known'}</b>
+            <span className="text-small text-muted">
+              {position ? (isLive ? `Live, updated ${ago(position.time, now)}` : position.time ? `Last seen here ${ago(position.time, now)}` : 'Last place their phone sent') : 'Their phone sent no location'}
+            </span>
+          </p>
+        </div>
+        {(ride || alert.numberPlate) && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {ride && <span className="line-clamp-2 min-w-0 break-words font-semibold">{ride}</span>}
+            {alert.numberPlate && <span className="max-w-full break-words rounded-md border-2 border-[rgb(16_24_44)] bg-white px-2 py-0.5 text-small font-extrabold tracking-wide text-[rgb(16_24_44)]">{alert.numberPlate}</span>}
           </div>
         )}
-
-        {/* Action Buttons */}
-        <div className="px-5 pb-5 space-y-2.5">
-          <div className="grid grid-cols-2 gap-2.5">
-            <a
-              href="tel:999"
-              className="py-3 bg-rose-600 hover:bg-rose-700 text-white rounded-2xl text-xs font-black transition-all flex items-center justify-center gap-2 shadow-md active:scale-95 font-display uppercase"
-            >
-              <PhoneCall className="w-4 h-4 animate-pulse" />
-              Call 999
-            </a>
-
-            {commuterPhone ? (
-              <a
-                href={`tel:${commuterPhone}`}
-                className="py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-black transition-all flex items-center justify-center gap-2 shadow-md active:scale-95 font-display"
-              >
-                <PhoneCall className="w-4 h-4" />
-                Call Commuter
-              </a>
-            ) : (
-              <button
-                onClick={closeGuardianEmergencyModal}
-                className="py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl text-xs font-extrabold transition-all font-display cursor-pointer"
-              >
-                Acknowledge
-              </button>
-            )}
-          </div>
-
-          {latestEmergencyAlert?.trackingToken && (
-            <a
-              href={`/track/${latestEmergencyAlert.trackingToken}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-full py-2.5 bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 text-white font-extrabold rounded-xl text-xs transition-all flex items-center justify-center gap-1.5 shadow"
-            >
-              Open Dedicated Live Tracking Screen (4h Expiry)
+        <div className="!mt-1 flex flex-wrap gap-x-5">
+          <button type="button" onClick={() => setShowEvidence(true)} className={link}>
+            <Image className="h-5 w-5" aria-hidden="true" />
+            Photos and sound
+          </button>
+          {alert.trackingToken && (
+            <a href={`/track/${alert.trackingToken}`} target="_blank" rel="noopener noreferrer" className={link}>
+              <Radio className="h-5 w-5" aria-hidden="true" />
+              Live page
             </a>
           )}
-
-          <button
-            onClick={closeGuardianEmergencyModal}
-            className="w-full py-2.5 bg-slate-50 hover:bg-slate-100 text-slate-600 font-extrabold rounded-xl text-xs transition-all cursor-pointer font-display border border-slate-200"
-          >
-            Minimize Panel — reopen anytime from header
-          </button>
+        </div>
+        <div className="!mt-1 space-y-2">
+          {canCall && <CallThem person={person} />}
+          <div className="flex gap-2">
+            {position && (
+              <a
+                href={`https://www.google.com/maps/search/?api=1&query=${position.at.join(',')}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={cn(ACTION, 'min-h-control border border-line bg-surface')}
+              >
+                <Navigation className="h-5 w-5 shrink-0" aria-hidden="true" />
+                Open map
+              </a>
+            )}
+            {call999}
+          </div>
         </div>
       </div>
+
+      <Modal isOpen={showEvidence} onClose={() => setShowEvidence(false)} title="Photos and sound">
+        <EvidenceLockerViewer emergencyId={alert.emergencyId || alert._id || alert.id} initialEvidence={alert.evidence} isLive />
+      </Modal>
+    </div>
+  );
+};
+
+const Over = ({ person, onClose }) => (
+  <div className="page-light flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-ink">
+    <Face person={person} className="h-24 w-24 shadow-float" />
+    <h2 id="guardian-alert-title" className="max-w-full break-words text-alert">
+      {person.name}: the alarm is over
+    </h2>
+    <p className="text-muted">It was turned off. Call to be sure.</p>
+    {person.phone && <CallThem person={person} className="mt-3 w-full max-w-md flex-none" />}
+    <Button variant="secondary" className="w-full max-w-md" onClick={onClose}>
+      Close
+    </Button>
+  </div>
+);
+
+/** Fills the guardian's screen when someone raises an alarm. Making it smaller leaves a red line at the top of the page. */
+export const GuardianEmergencyModal = () => {
+  const { socket, latestEmergencyAlert: alert, showGuardianModal, closeGuardianEmergencyModal } = useContext(SocketContext);
+  const { user } = useContext(AuthContext);
+  const [ended, setEnded] = useState(null);
+  const [now, setNow] = useState(Date.now());
+  const shown = useRef(null);
+
+  const isMine = String(alert?.commuterId) === String(user?._id);
+  const isOn = Boolean(user && showGuardianModal && alert && !isMine);
+
+  // If the alarm ends while it fills the screen, say so instead of just vanishing.
+  useEffect(() => {
+    if (isOn) {
+      shown.current = alert;
+      setEnded(null);
+    } else {
+      if (shown.current && !alert && user) setEnded(shown.current);
+      shown.current = null;
+    }
+  }, [isOn, alert, user]);
+
+  useEffect(() => {
+    if (!isOn) return undefined;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, [isOn]);
+
+  const view = isOn ? alert : user ? ended : null;
+  const close = isOn ? closeGuardianEmergencyModal : () => setEnded(null);
+  const panelRef = useDialog(Boolean(view), close);
+  if (!view) return null;
+
+  const person = { name: view.commuterName || 'A commuter', phone: view.commuterPhone, avatarUrl: view.avatarUrl };
+  return createPortal(
+    // The same layer as other dialogs: it opens above the ones already there, and its own photos open above it.
+    <div ref={panelRef} role="alertdialog" aria-modal="true" aria-labelledby="guardian-alert-title" tabIndex={-1} className="fixed inset-x-0 top-0 z-[9999] h-[100dvh] outline-none">
+      {isOn ? <Alert key={view.emergencyId || view.tripId} alert={view} person={person} socket={socket} now={Math.max(now, new Date(view.timestamp || 0).getTime())} onHide={close} /> : <Over person={person} onClose={close} />}
     </div>,
     document.body
   );

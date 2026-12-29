@@ -241,7 +241,15 @@ export const captureSilentAudio = async (emergencyId, options = {}) => {
  * @param {string} emergencyId - The MongoDB ID of the active emergency
  * @param {object} callbacks - Optional progress and completion handlers
  */
-export const captureEvidenceBurst = async (emergencyId, callbacks = {}) => {
+// A browser that cannot answer would ask on screen, so that counts as no.
+const isAllowed = (name) =>
+  Promise.resolve()
+    .then(() => navigator.permissions.query({ name }))
+    .then(({ state }) => state === 'granted')
+    .catch(() => false);
+
+/** isQuiet: use only what is allowed already. A permission question on the screen would give a silent alarm away. */
+export const captureEvidenceBurst = async (emergencyId, { isQuiet = false, ...callbacks } = {}) => {
   if (!emergencyId) {
     console.warn('[Evidence Locker] No emergencyId provided for evidence burst.');
     return { photos: [], audio: null, status: 'FAILED' };
@@ -250,14 +258,15 @@ export const captureEvidenceBurst = async (emergencyId, callbacks = {}) => {
   console.log(`🛡️ [Evidence Locker] Initiating Low-Bandwidth Evidence Capture for Emergency: ${emergencyId}`);
 
   try {
+    const [canSee, canHear] = isQuiet ? await Promise.all([isAllowed('camera'), isAllowed('microphone')]) : [true, true];
     // Run silent photo burst and audio recording simultaneously
     const [photos, audio] = await Promise.all([
-      captureSilentPhotos(emergencyId, {
+      canSee && captureSilentPhotos(emergencyId, {
         count: 3,
         intervalMs: 800,
         onProgress: callbacks.onProgress,
       }),
-      captureSilentAudio(emergencyId, {
+      canHear && captureSilentAudio(emergencyId, {
         durationMs: 5000,
         onProgress: callbacks.onProgress,
       }),

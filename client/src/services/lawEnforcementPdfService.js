@@ -1,355 +1,186 @@
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { jsPDF } from 'jspdf';
+import { LEVELS } from '../components/incidents/dangerKinds';
+
+const MARGIN = 16;
+const BLUE = [29, 78, 216];
+const INK = [15, 23, 42];
+const GREY = [71, 85, 105];
+const RED = [196, 18, 44];
+const MM_PER_POINT = 25.4 / 72;
+const LINE = 1.4;
+// Sharp enough for print.
+const PIXELS_PER_MM = 10;
+
+const DRAWN_FONT = '"Plus Jakarta Sans", "Anek Bangla", "Noto Sans Bengali", "Nirmala UI", sans-serif';
+const isPlain = (line) => /^[\x20-\x7e]*$/.test(line);
+// Some older browsers cannot split into whole letters.
+const lettersOf = (word) => (Intl.Segmenter ? [...new Intl.Segmenter().segment(word)].map(({ segment }) => segment) : [...word]);
+
+const formatTime = (time) => {
+  const date = new Date(time);
+  return time && !Number.isNaN(date.getTime()) ? new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' }).format(date) : 'Not known';
+};
+const rgb = (color) => `rgb(${color.join(',')})`;
+
+/** Lines that fit the width. A word longer than a line is split between letters. */
+const wrap = (text, width, measure) => {
+  const lines = [];
+  for (const paragraph of text.split('\n')) {
+    let line = '';
+    for (const word of paragraph.split(/\s+/)) {
+      const longer = line ? `${line} ${word}` : word;
+      if (measure(longer) <= width) {
+        line = longer;
+        continue;
+      }
+      if (line) lines.push(line);
+      line = '';
+      for (const segment of lettersOf(word)) {
+        if (line && measure(line + segment) > width) {
+          lines.push(line);
+          line = '';
+        }
+        line += segment;
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
+};
 
 /**
- * Generates and downloads a structured, official Law Enforcement PDF document
- * compiling high-severity validated neighborhood threat reports.
- *
- * @param {Object} params
- * @param {Array} params.incidents - Array of incident objects
- * @param {Object} params.generatedBy - Admin user object { name, email, role, id }
- * @param {String} params.filterArea - Optional neighborhood filter name
+ * Writes down the page and starts a new one when it is full. The PDF's own font has no Bangla letters, so such
+ * text is drawn by the browser and put in as a picture; everything else stays real text.
  */
-export const exportLawEnforcementPDF = ({ incidents = [], generatedBy = {}, filterArea = 'All Neighborhoods' }) => {
-  const jsPDFClass = typeof jsPDF === 'function' ? jsPDF : (jsPDF?.jsPDF || jsPDF?.default || jsPDF);
-  const doc = new jsPDFClass({
-    orientation: 'portrait',
-    unit: 'mm',
-    format: 'a4',
-  });
+const makeWriter = (doc) => {
+  const width = doc.internal.pageSize.getWidth();
+  const bottom = doc.internal.pageSize.getHeight() - 20;
+  const canvas = document.createElement('canvas');
+  const pen = canvas.getContext('2d');
+  let y = MARGIN;
 
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 14;
-  const contentWidth = pageWidth - margin * 2;
-
-  const primaryColor = [225, 29, 72]; // Rose/Crimson #E11D48
-  const darkColor = [15, 23, 42]; // Slate-900 #0F172A
-  const mutedColor = [100, 116, 139]; // Slate-500 #64748B
-  const lightBg = [248, 250, 252]; // Slate-50 #F8FAFC
-  const borderLine = [226, 232, 240]; // Slate-200 #E2E8F0
-
-  const now = new Date();
-  const reportDateStr = now.toLocaleDateString('en-US', {
-    weekday: 'short',
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
-  const reportTimeStr = now.toLocaleTimeString('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
-  const reportId = `PPR-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-  let currentY = 14;
-
-  // Helper: Draw Header Banner on top of Page 1
-  const drawHeaderBanner = () => {
-    // Header background bar
-    doc.setFillColor(...darkColor);
-    doc.rect(0, 0, pageWidth, 28, 'F');
-
-    // Accent line
-    doc.setFillColor(...primaryColor);
-    doc.rect(0, 28, pageWidth, 2, 'F');
-
-    // Title text
-    doc.setTextColor(255, 255, 255);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(14);
-    doc.text('PATHPROHORI — HYPERLOCAL THREAT TELEMETRY REPORT', margin, 12);
-
-    doc.setFontSize(8);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(244, 114, 182); // Rose-300
-    doc.text('OFFICIAL LAW-ENFORCEMENT HANDOVER DOSSIER // CONFIDENTIAL', margin, 18);
-
-    doc.setTextColor(203, 213, 225); // Slate-300
-    doc.text(`REPORT ID: ${reportId}`, pageWidth - margin, 12, { align: 'right' });
-    doc.text(`GENERATED: ${reportDateStr} ${reportTimeStr}`, pageWidth - margin, 18, { align: 'right' });
-
-    currentY = 36;
+  const need = (height) => {
+    if (y + height <= bottom) return;
+    doc.addPage();
+    y = MARGIN;
   };
 
-  drawHeaderBanner();
+  const setLook = ({ size, bold }) => {
+    doc.setFont('helvetica', bold ? 'bold' : 'normal').setFontSize(size);
+    pen.font = `${bold ? 700 : 400} ${size * MM_PER_POINT * PIXELS_PER_MM}px ${DRAWN_FONT}`;
+  };
+  const measure = (line) => (isPlain(line) ? doc.getTextWidth(line) : pen.measureText(line).width / PIXELS_PER_MM);
 
-  // Metadata Classification Box
-  doc.setFillColor(...lightBg);
-  doc.setDrawColor(...borderLine);
-  doc.roundedRect(margin, currentY, contentWidth, 24, 3, 3, 'FD');
-
-  doc.setTextColor(...darkColor);
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'bold');
-  doc.text('REPORT CLASSIFICATION & METADATA', margin + 4, currentY + 6);
-
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(...mutedColor);
-  doc.text(`Target Authority: Local Police Department & Operations Command`, margin + 4, currentY + 12);
-  doc.text(`Filter Scope: ${filterArea}`, margin + 4, currentY + 17);
-
-  const adminName = generatedBy.name || 'System Admin';
-  const adminEmail = generatedBy.email || 'admin@pathprohori.com';
-  doc.text(`Authorizing Officer: ${adminName} (${adminEmail})`, pageWidth / 2 + 10, currentY + 12);
-  doc.text(`Platform Infrastructure: PATHPROHORI Hyperlocal Transit Safety 2.0`, pageWidth / 2 + 10, currentY + 17);
-
-  currentY += 30;
-
-  // Executive Summary Metrics Cards
-  const highSeverityCount = incidents.filter((i) => ['High Alert', 'Critical', 'Emergency'].includes(i.severity)).length;
-  const totalUpvotes = incidents.reduce((acc, i) => acc + (i.upvotes?.length || i.votes || 0), 0);
-  const uniqueAreas = new Set(incidents.map((i) => i.locationName?.split(',')[0]?.trim()).filter(Boolean));
-
-  doc.setFontSize(10);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(...darkColor);
-  doc.text('EXECUTIVE THREAT METRICS SUMMARY', margin, currentY);
-  currentY += 4;
-
-  const cardWidth = (contentWidth - 8) / 3;
-
-  // Card 1: Total Threats
-  doc.setFillColor(254, 242, 242); // Rose-50
-  doc.setDrawColor(254, 205, 211); // Rose-200
-  doc.roundedRect(margin, currentY, cardWidth, 18, 2, 2, 'FD');
-  doc.setFontSize(14);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(...primaryColor);
-  doc.text(String(incidents.length), margin + 4, currentY + 9);
-  doc.setFontSize(7);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(...mutedColor);
-  doc.text('TOTAL VALIDATED THREATS', margin + 4, currentY + 14);
-
-  // Card 2: High Severity Alerts
-  doc.setFillColor(254, 243, 199); // Amber-50
-  doc.setDrawColor(253, 230, 138); // Amber-200
-  doc.roundedRect(margin + cardWidth + 4, currentY, cardWidth, 18, 2, 2, 'FD');
-  doc.setFontSize(14);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(217, 119, 6); // Amber-600
-  doc.text(String(highSeverityCount), margin + cardWidth + 8, currentY + 9);
-  doc.setFontSize(7);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(...mutedColor);
-  doc.text('HIGH SEVERITY / CRITICAL ALERTS', margin + cardWidth + 8, currentY + 14);
-
-  // Card 3: Hotspots Affected
-  doc.setFillColor(240, 253, 244); // Emerald-50
-  doc.setDrawColor(187, 247, 208); // Emerald-200
-  doc.roundedRect(margin + (cardWidth + 4) * 2, currentY, cardWidth, 18, 2, 2, 'FD');
-  doc.setFontSize(14);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(5, 150, 105); // Emerald-600
-  doc.text(String(uniqueAreas.size || 1), margin + (cardWidth + 4) * 2 + 4, currentY + 9);
-  doc.setFontSize(7);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(...mutedColor);
-  doc.text('NEIGHBORHOOD HOTSPOTS', margin + (cardWidth + 4) * 2 + 4, currentY + 14);
-
-  currentY += 24;
-
-  // Section: Structured Incident Master Table
-  doc.setFontSize(10);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(...darkColor);
-  doc.text('INCIDENT LOG & TELEMETRY MASTER TABLE', margin, currentY);
-  currentY += 4;
-
-  const tableData = incidents.map((item, index) => {
-    const lat = item.latitude || item.location?.coordinates?.[1] || item.location?.latitude;
-    const lng = item.longitude || item.location?.coordinates?.[0] || item.location?.longitude;
-    const coordsStr = typeof lat === 'number' && typeof lng === 'number' ? `${lat.toFixed(4)}°, ${lng.toFixed(4)}°` : 'GPS Attached';
-    const areaStr = item.locationName || item.address || 'Dhaka';
-    const upvoteCount = item.upvotes?.length || item.votes || 0;
-    const createdDate = item.createdAt ? new Date(item.createdAt) : null;
-    const isValidDate = createdDate && !isNaN(createdDate.getTime());
-    const createdStr = isValidDate
-      ? createdDate.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-      : 'Recent';
-
-    return [
-      `#${index + 1}`,
-      `${item.title || item.type || 'Hazard Report'}\nID: ${(item._id || item.id || '').toString().slice(-6)}`,
-      `${item.category || item.hazardType || 'General Hazard'}\n[${item.severity || 'High Alert'}]`,
-      `${areaStr}\nGPS: ${coordsStr}`,
-      `${createdStr}`,
-      `Verified (${upvoteCount} votes)`,
-    ];
-  });
-
-  autoTable(doc, {
-    startY: currentY,
-    head: [['#', 'Incident & ID', 'Category / Severity', 'Location & GPS Telemetry', 'Timestamp', 'Community Status']],
-    body: tableData,
-    margin: { left: margin, right: margin },
-    theme: 'grid',
-    headStyles: {
-      fillColor: darkColor,
-      textColor: [255, 255, 255],
-      fontSize: 8,
-      fontStyle: 'bold',
-      halign: 'left',
-    },
-    bodyStyles: {
-      fontSize: 7,
-      textColor: [30, 41, 59],
-      cellPadding: 3,
-    },
-    alternateRowStyles: {
-      fillColor: [248, 250, 252],
-    },
-    columnStyles: {
-      0: { cellWidth: 10, fontStyle: 'bold' },
-      1: { cellWidth: 38 },
-      2: { cellWidth: 35 },
-      3: { cellWidth: 45 },
-      4: { cellWidth: 26 },
-      5: { cellWidth: 28, fontStyle: 'bold', textColor: [5, 150, 105] },
-    },
-    didDrawPage: (data) => {
-      // Header for subsequent pages
-      if (data.pageNumber > 1) {
-        doc.setFillColor(...darkColor);
-        doc.rect(0, 0, pageWidth, 12, 'F');
-        doc.setFontSize(8);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(255, 255, 255);
-        doc.text('PATHPROHORI LAW-ENFORCEMENT THREAT DOSSIER', margin, 8);
-        doc.text(`REPORT ID: ${reportId}`, pageWidth - margin, 8, { align: 'right' });
-      }
-    },
-  });
-
-  // Position after table
-  currentY = doc.lastAutoTable.finalY + 10;
-
-  // Check page overflow for Detailed Dossier section
-  if (currentY + 50 > pageHeight - 30) {
-    doc.addPage();
-    currentY = 20;
-  }
-
-  // Section: Detailed Incident Dossiers
-  doc.setFontSize(10);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(...darkColor);
-  doc.text('DETAILED INCIDENT THREAT DOSSIERS & EVIDENCE NOTES', margin, currentY);
-  currentY += 6;
-
-  incidents.forEach((item, idx) => {
-    // Check space remaining on page for each dossier box
-    if (currentY + 42 > pageHeight - 35) {
-      doc.addPage();
-      currentY = 20;
-    }
-
-    const lat = item.latitude || item.location?.coordinates?.[1] || item.location?.latitude;
-    const lng = item.longitude || item.location?.coordinates?.[0] || item.location?.longitude;
-    const coordsText = typeof lat === 'number' && typeof lng === 'number' ? `${lat.toFixed(5)}° N, ${lng.toFixed(5)}° E` : 'Coordinates Attached';
-
-    doc.setFillColor(255, 255, 255);
-    doc.setDrawColor(...borderLine);
-    doc.roundedRect(margin, currentY, contentWidth, 38, 2, 2, 'FD');
-
-    // Title bar inside card
-    doc.setFillColor(241, 245, 249);
-    doc.rect(margin, currentY, contentWidth, 7, 'F');
-
-    doc.setFontSize(8);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(...primaryColor);
-    doc.text(`CASE FILE #${idx + 1}: ${item.title || 'Community Threat Alert'}`, margin + 3, currentY + 5);
-
-    doc.setFontSize(7);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(...mutedColor);
-    doc.text(`Severity: ${item.severity || 'High Alert'} | Category: ${item.category || item.hazardType || 'General'}`, pageWidth - margin - 3, currentY + 5, { align: 'right' });
-
-    // Body content inside card
-    doc.setFontSize(7.5);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(30, 41, 59);
-
-    const descText = item.description || 'Community reported safety hazard requiring police awareness.';
-    const splitDesc = doc.splitTextToSize(`Description: ${descText}`, contentWidth - 8);
-    doc.text(splitDesc.slice(0, 2), margin + 3, currentY + 12);
-
-    doc.setFont('helvetica', 'bold');
-    doc.text(`Location Landmark: ${item.locationName || item.address || 'Dhaka'}`, margin + 3, currentY + 22);
-
-    doc.setFont('helvetica', 'normal');
-    doc.text(`Exact GPS Coordinates: ${coordsText}`, margin + 3, currentY + 27);
-
-    if (item.imageUrl || item.photoUrl) {
-      doc.setTextColor(2, 132, 199); // Sky-600
-      doc.text(`Attached Photo Evidence URL: ${item.imageUrl || item.photoUrl}`, margin + 3, currentY + 32);
+  const drawLine = (line, { size, color, bold, link, x }) => {
+    setLook({ size, bold });
+    const height = size * MM_PER_POINT * LINE;
+    need(height);
+    const base = y + height * 0.72;
+    if (isPlain(line)) {
+      doc.setTextColor(...color);
+      if (link) doc.textWithLink(line, x, base, { url: link });
+      else doc.text(line, x, base);
     } else {
-      doc.setTextColor(...mutedColor);
-      doc.text('Attached Photo Evidence: No image attached by reporter', margin + 3, currentY + 32);
+      canvas.width = Math.ceil(pen.measureText(line).width) + 2;
+      canvas.height = Math.ceil(height * PIXELS_PER_MM);
+      pen.fillStyle = '#fff';
+      pen.fillRect(0, 0, canvas.width, canvas.height);
+      setLook({ size, bold }); // a new canvas size clears it
+      pen.fillStyle = rgb(color);
+      pen.fillText(line, 0, canvas.height * 0.72);
+      doc.addImage(canvas.toDataURL('image/png'), 'PNG', x, y, canvas.width / PIXELS_PER_MM, height, undefined, 'FAST');
     }
+    y += height;
+  };
 
-    currentY += 42;
+  const write = (value, { size = 10, color = INK, bold = false, link, x = MARGIN, gap = 0 } = {}) => {
+    const text = String(value).replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\r/g, '').trim();
+    setLook({ size, bold });
+    wrap(text, width - MARGIN - x, measure).forEach((line) => drawLine(line, { size, color, bold, link, x }));
+    y += gap;
+  };
+
+  const rule = () => {
+    doc.setDrawColor(203, 213, 225).line(MARGIN, y, width - MARGIN, y);
+    y += 5;
+  };
+
+  /** A name on the left and its value beside it. */
+  const field = (label, value, options) => {
+    need(6);
+    const top = y;
+    doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(...GREY).text(label, MARGIN, top + 3.6);
+    write(value, { ...options, x: MARGIN + 30, gap: 1 });
+  };
+
+  return { write, rule, field, need, space: (height) => { y += height; } };
+};
+
+const DOTS = '.'.repeat(60);
+
+/**
+ * One PDF with the chosen reports, newest first. It says only what is known: people wrote these reports, and
+ * nobody has checked them. dangers: as useIncidents gives them. choice: what was chosen, in words.
+ */
+export const makePoliceReport = ({ dangers, madeBy, withPhotos, choice }) => {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const width = doc.internal.pageSize.getWidth();
+  const { write, rule, field, need, space } = makeWriter(doc);
+  const serious = dangers.filter(({ level }) => level === 'high').length;
+
+  doc.setFillColor(...BLUE).rect(0, 0, width, 4, 'F');
+  write('Path Prohori', { size: 10, color: BLUE, bold: true, gap: 1 });
+  write('Danger reports for police', { size: 20, bold: true, gap: 3 });
+  field('Made on', formatTime(Date.now()));
+  field('Made by', [madeBy?.name, madeBy?.phone || madeBy?.email].filter(Boolean).join(', ') || 'Not known');
+  field('Chosen', choice.join(', '));
+  field('Reports', `${dangers.length}, of which ${serious} serious`);
+  space(2);
+  write('People using the Path Prohori app wrote these reports. Path Prohori has not checked them. "Yes" and "No" count the app users who answered whether the danger is still there.', { size: 9, color: GREY, gap: 4 });
+
+  dangers.forEach((danger, index) => {
+    // A short report stays on one page.
+    need(75);
+    rule();
+    write(`${index + 1}. ${danger.title || 'Danger'}`, { size: 13, bold: true, gap: 1 });
+    field('Level', LEVELS[danger.level], { bold: true, color: danger.level === 'high' ? RED : INK });
+    field('Reported', formatTime(danger.createdAt));
+    field('Place', danger.locationName || 'Not named');
+    if (danger.at) {
+      const spot = danger.at.map((number) => number.toFixed(5)).join(', ');
+      field('On the map', spot, { color: BLUE, link: `https://www.google.com/maps?q=${spot.replace(' ', '')}` });
+    }
+    if (danger.description?.trim()) field('What they wrote', danger.description);
+    field('Still there?', `Yes ${danger.yes}, No ${danger.no}`);
+    if (withPhotos) field('Photo', danger.imageUrl || 'None', danger.imageUrl ? { size: 9, color: BLUE, link: danger.imageUrl } : {});
+    field('Report ID', danger._id, { size: 9, color: GREY });
+    space(3);
   });
 
-  // Check space for Official Police Handover Sign-off Block
-  if (currentY + 45 > pageHeight - 20) {
-    doc.addPage();
-    currentY = 20;
+  need(58);
+  rule();
+  write('Received by', { size: 13, bold: true, gap: 3 });
+  ['Name', 'Rank', 'Police station', 'Date and time', 'Signature'].forEach((label) => {
+    field(label, DOTS, { color: GREY });
+    space(3);
+  });
+
+  const pages = doc.getNumberOfPages();
+  const foot = doc.internal.pageSize.getHeight() - 10;
+  for (let page = 1; page <= pages; page += 1) {
+    doc.setPage(page).setFont('helvetica', 'normal').setFontSize(8).setTextColor(...GREY);
+    doc.text('Path Prohori. Danger reports for police', MARGIN, foot);
+    doc.text(`Page ${page} of ${pages}`, width - MARGIN, foot, { align: 'right' });
   }
-
-  // Section: Official Law Enforcement Handover Sign-off Block
-  currentY += 4;
-  doc.setFillColor(248, 250, 252);
-  doc.setDrawColor(148, 163, 184); // Slate-400
-  doc.roundedRect(margin, currentY, contentWidth, 40, 3, 3, 'FD');
-
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(...darkColor);
-  doc.text('OFFICIAL LAW ENFORCEMENT RECEIPT & HANDOVER SIGN-OFF', margin + 4, currentY + 6);
-
-  doc.setFontSize(7.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(...mutedColor);
-  doc.text('This document contains verified community threat telemetry dispatched from PATHPROHORI Platform.', margin + 4, currentY + 11);
-
-  // Line 1: Prepared by & Received by
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(30, 41, 59);
-  doc.text(`Prepared By (Admin Officer): ${adminName}`, margin + 4, currentY + 20);
-  doc.text(`Received By (Police Officer Name): __________________________`, pageWidth / 2, currentY + 20);
-
-  // Line 2: Station & Badge
-  doc.text(`Police Precinct / Station: __________________________`, margin + 4, currentY + 28);
-  doc.text(`Badge ID / Rank: __________________________`, pageWidth / 2, currentY + 28);
-
-  // Line 3: Signature & Date
-  doc.text(`Officer Signature: __________________________`, margin + 4, currentY + 35);
-  doc.text(`Handover Date & Time: __________________________`, pageWidth / 2, currentY + 35);
-
-  // Add Footers & Page Numbers across all pages
-  const totalPages = doc.internal.getNumberOfPages();
-  for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
-    doc.setPage(pageNum);
-    doc.setDrawColor(...borderLine);
-    doc.line(margin, pageHeight - 12, pageWidth - margin, pageHeight - 12);
-
-    doc.setFontSize(7);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(...mutedColor);
-    doc.text('PATHPROHORI Hyperlocal Transit Safety — Automatic Data Purge & Privacy Compliant', margin, pageHeight - 7);
-    doc.text(`Page ${pageNum} of ${totalPages}`, pageWidth - margin - 18, pageHeight - 7);
-  }
-
-  // Trigger browser file download
-  const filename = `PathProhori_Police_Threat_Report_${now.toISOString().slice(0, 10)}.pdf`;
-  doc.save(filename);
+  return doc;
 };
 
-export default {
-  exportLawEnforcementPDF,
+export const savePoliceReport = async (options) => {
+  // The Bangla font loads only once a page shows Bangla. Without it the phone's own font is used.
+  await Promise.all(['400', '700'].map((weight) => document.fonts.load(`${weight} 16px "Anek Bangla"`, 'ক'))).catch(() => {});
+  const doc = makePoliceReport(options);
+  const day = new Intl.DateTimeFormat('en-CA').format(new Date());
+  return doc.save(`path-prohori-police-report-${day}.pdf`, { returnPromise: true });
 };
+
+export default savePoliceReport;

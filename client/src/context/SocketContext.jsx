@@ -10,12 +10,15 @@ export const SocketProvider = ({ children }) => {
   const [isConnected, setIsConnected] = useState(socket.connected);
   const [activeTrip, setActiveTrip] = useState(null);
   const [signalLossAlert, setSignalLossAlert] = useState(null);
+  const userIdRef = useRef(null);
+  userIdRef.current = user?._id;
 
   useEffect(() => {
     const onConnect = () => setIsConnected(true);
     const onDisconnect = () => setIsConnected(false);
     const onSignalLoss = (alertData) => {
-      console.warn('[Socket.io Alert] Signal Loss Alert Received:', alertData);
+      // A guardian hears this too, and it says nothing about their own ride.
+      if (String(alertData.userId) !== String(userIdRef.current)) return;
       setSignalLossAlert(alertData);
     };
 
@@ -32,7 +35,6 @@ export const SocketProvider = ({ children }) => {
     // trip state. This broadcast (same escalation pathway as the panic button) is what
     // actually flips the commuter's own screen to the EMERGENCY view for that case.
     const onEmergencyAlert = (alertData) => {
-      console.warn('[Socket.io Alert] EMERGENCY_ALERT received:', alertData);
       setActiveTrip((prev) => {
         if (!prev || String(prev._id) !== String(alertData.tripId)) return prev;
         return { ...prev, status: 'EMERGENCY', emergencySource: alertData.source };
@@ -49,31 +51,10 @@ export const SocketProvider = ({ children }) => {
     };
   }, []);
 
-  // Heartbeat loop for active trips (sends ping every 15s, also recovers from SIGNAL_LOST)
+  // The warning is over when the ride is over or runs again.
   useEffect(() => {
-    if (!socket || !activeTrip || !['ACTIVE', 'SIGNAL_LOST'].includes(activeTrip.status)) {
-      if (!activeTrip || activeTrip.status === 'ACTIVE') {
-        setSignalLossAlert(null);
-      }
-      return;
-    }
-
-    if (activeTrip.status === 'ACTIVE') {
-      setSignalLossAlert(null);
-    }
-
-    const sendPing = () => {
-      socket.emit('CLIENT_HEARTBEAT_PING', {
-        tripId: activeTrip._id,
-        userId: user?._id,
-      });
-    };
-
-    sendPing();
-    const interval = setInterval(sendPing, 15000);
-
-    return () => clearInterval(interval);
-  }, [socket, activeTrip, user]);
+    if (!activeTrip || activeTrip.status === 'ACTIVE') setSignalLossAlert(null);
+  }, [activeTrip]);
 
   const [latestEmergencyAlert, setLatestEmergencyAlert] = useState(null);
   const [showGuardianModal, setShowGuardianModal] = useState(false);
@@ -88,7 +69,37 @@ export const SocketProvider = ({ children }) => {
 
     const handleEmergencyBroadcast = (alertData) => {
       if (String(alertData.commuterId) === String(user?._id)) return;
-      console.warn('🚨 REAL-TIME GUARDIAN EMERGENCY SIGNAL RECEIVED:', alertData);
+      latestEmergencyAlertRef.current = alertData;
+      setLatestEmergencyAlert(alertData);
+      setShowGuardianModal(true);
+    };
+
+    // An alarm without a ride comes only as EMERGENCY_ALERT. A ride's alarm comes as both, and
+    // the broadcast above has more in it, so it always wins.
+    const handleEmergencyAlert = (data) => {
+      const commuterId = data.user?.id || data.user?._id;
+      if (!commuterId || String(commuterId) === String(user?._id)) return;
+      if (data.type && data.type !== 'EMERGENCY') return;
+      const current = latestEmergencyAlertRef.current;
+      if (current && String(current.emergencyId) === String(data.emergencyId)) {
+        // The phone sent it again, maybe with a better position. Do not reopen a hidden alert.
+        if (!current.tripId && Number.isFinite(data.location?.latitude)) {
+          setLatestEmergencyAlert((alert) => alert && { ...alert, location: data.location });
+        }
+        return;
+      }
+      const alertData = {
+        emergencyId: data.emergencyId,
+        tripId: data.tripId,
+        trackingToken: data.trackingToken,
+        commuterId,
+        commuterName: data.user.name,
+        commuterPhone: data.user.phone,
+        avatarUrl: data.user.avatarUrl,
+        location: data.location,
+        alertType: data.alertType,
+        timestamp: data.timestamp,
+      };
       latestEmergencyAlertRef.current = alertData;
       setLatestEmergencyAlert(alertData);
       setShowGuardianModal(true);
@@ -118,7 +129,6 @@ export const SocketProvider = ({ children }) => {
     };
 
     const handleEvidenceCaptured = (data) => {
-      console.log('📸 REAL-TIME EVIDENCE CAPTURED VIA SOCKET:', data);
       setLatestEmergencyAlert((current) => {
         if (!current) return current;
         const alertEmergencyId = current.emergencyId || current._id || current.id;
@@ -133,12 +143,14 @@ export const SocketProvider = ({ children }) => {
     };
 
     socket.on('EMERGENCY_ALERT_BROADCAST', handleEmergencyBroadcast);
+    socket.on('EMERGENCY_ALERT', handleEmergencyAlert);
     socket.on('EMERGENCY_RESOLVED', handleEmergencyResolved);
     socket.on('EMERGENCY_DURESS_ESCALATED', handleDuressEscalated);
     socket.on('EVIDENCE_CAPTURED', handleEvidenceCaptured);
 
     return () => {
       socket.off('EMERGENCY_ALERT_BROADCAST', handleEmergencyBroadcast);
+      socket.off('EMERGENCY_ALERT', handleEmergencyAlert);
       socket.off('EMERGENCY_RESOLVED', handleEmergencyResolved);
       socket.off('EMERGENCY_DURESS_ESCALATED', handleDuressEscalated);
       socket.off('EVIDENCE_CAPTURED', handleEvidenceCaptured);

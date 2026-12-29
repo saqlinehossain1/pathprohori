@@ -26,8 +26,22 @@ export const authApi = {
     return data;
   },
 
+  /** Without newPassword only the other phones are signed out. This phone gets a new token. */
+  changePassword: async (passwords) => {
+    const { data } = await API.post('/auth/password', passwords);
+    return data;
+  },
+
+  getPushKey: async () => {
+    const { data } = await API.get('/auth/push-key');
+    return data.key;
+  },
   subscribePush: async (subscription) => {
     const { data } = await API.post('/auth/subscribe-push', { subscription });
+    return data;
+  },
+  unsubscribePush: async (endpoint) => {
+    const { data } = await API.post('/auth/unsubscribe-push', { endpoint });
     return data;
   },
 };

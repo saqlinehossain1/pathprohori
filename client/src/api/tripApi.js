@@ -1,4 +1,5 @@
 import API from './axiosConfig';
+import { recordSignal } from '../utils/lastSignal';
 
 export const tripApi = {
   createTrip: async (tripData) => {
@@ -13,6 +14,7 @@ export const tripApi = {
 
   sendHeartbeat: async (tripId, locationData) => {
     const { data } = await API.post(`/trips/${tripId}/heartbeat`, locationData);
+    recordSignal(tripId);
     return data;
   },
 
@@ -77,7 +79,7 @@ export const tripApi = {
 
   // Self-Destructing Public Tracking Link (No JWT needed)
   getPublicTracking: async (trackingToken) => {
-    const { data } = await API.get(`/trips/track/${trackingToken}`);
+    const { data } = await API.get(`/trips/track/${encodeURIComponent(trackingToken)}`, { timeout: 15000 });
     return data;
   },
 };

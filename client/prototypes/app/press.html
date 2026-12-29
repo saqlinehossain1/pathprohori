@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8"><body><pre id="o">running</pre><script>
+// Preview only: presses every button and link of a page, each in a fresh copy, and lists those that do nothing, throw an error or have a bad address.
+// ?z=390x844&part=1..6  (the preview's data is made up and nothing leaves this computer)
+const q=new URLSearchParams(location.search),[w,h]=q.get('z').split('x'),wait=ms=>new Promise(r=>setTimeout(r,ms)),out=[];
+const PARTS={1:['/ idle','/ new'],2:['/ ride','/ operator','/log-journey idle'],3:['/log-journey ride','/live-danger-feed idle'],4:['/incident/i4 idle','/live-danger-feed operator'],5:['/notifications alerts','/notifications many','/voice-settings idle'],6:['/profile idle','/profile new','/login signin','/register signin','/track/x shared-live','/track/x shared-alarm','/track/x shared-failed']};
+const name=e=>(e.ariaLabel||e.innerText||e.title||'').trim().replace(/\s+/g,' ').slice(0,40);
+const list=d=>[...d.querySelectorAll('button,a[href],[role=switch],[role=tab],summary,select,input[type=checkbox],input[type=radio]')].filter(e=>e.checkVisibility()&&!e.closest('.leaflet-control-attribution')&&!/Skip to page/.test(e.textContent));
+const open=async(p,s)=>{const f=document.createElement('iframe');f.style=`width:${w}px;height:${h}px;border:0`;f.src=`app.html?offline&s=${s}&p=${p}`;document.body.append(f);await new Promise(r=>f.onload=r);for(let i=0;i<80&&!f.contentDocument.querySelector('h1,h2,main');i++)await wait(50);await wait(1200);return f};
+const shot=f=>f.contentDocument.body.outerHTML.replace(/\d+/g,'')+f.contentDocument.documentElement.dataset.theme+[...f.contentDocument.querySelectorAll('input,select,textarea')].map(e=>e.value+e.checked).join()+[...f.contentDocument.querySelectorAll('*')].reduce((n,e)=>n+e.scrollTop+e.scrollLeft,0);
+let pressed=0,links=0;
+const press=async(p,s,i)=>{const f=await open(p,s),win=f.contentWindow,id=p+' '+s;let asked=0,errors=[];
+ try{const e=list(f.contentDocument)[i];if(!e){out.push(id+': button '+i+' was not there the second time');return}
+ const n=name(e),href=e.getAttribute('href');
+ if(href&&/^(https?:|tel:|sms:|mailto:)/.test(href)){links++;if(/^tel:/.test(href)&&!/^tel:\+?\d{3,15}$/.test(href)||/undefined|null|NaN/.test(href))out.push(`${id}: bad address on "${n}": ${href}`);return}
+ if(e.disabled||e.ariaDisabled==='true'){out.push(`     ${id}: "${n}" is switched off here`);return}
+ win.addEventListener('error',x=>errors.push(x.message));win.addEventListener('unhandledrejection',x=>errors.push('promise: '+(x.reason?.message||x.reason)));
+ const real=win.fetch;win.fetch=(...a)=>{asked++;return real(...a)};win.open=()=>{asked++;return null};win.HTMLInputElement.prototype.click=function(){asked++};win.HTMLElement.prototype.focus=function(){asked++};
+ const before=shot(f),here=e.ariaCurrent||e.ariaPressed==='true'||e.ariaSelected==='true'||e.ariaChecked==='true';e.dispatchEvent(new win.MouseEvent('click',{bubbles:true,cancelable:true}));pressed++;
+ let changed=false;for(let k=0;k<12&&!changed;k++){await wait(100);changed=asked>0||shot(f)!==before}
+ await wait(300);if(errors.length)out.push(`${id}: "${n}" error ${errors[0]}`);if(!changed)out.push(`${here?'     ':''}${id}: "${n}" ${here?'is already chosen':'DOES NOTHING'}`);
+ if(!f.contentDocument.body.innerText.trim())out.push(`${id}: "${n}" leaves an empty page`)}finally{f.remove()}};
+(async()=>{const jobs=[];for(const x of PARTS[q.get('part')]){const[p,s]=x.split(' '),f=await open(p,s),n=list(f.contentDocument).length;f.remove();for(let i=0;i<n;i++)if(!q.get('of')||i%+q.get('of')===+q.get('piece'))jobs.push([p,s,i])}
+ const go=async()=>{while(jobs.length){const job=jobs.shift();try{await press(...job)}catch(e){out.push(`${job.join(' ')}: NOT PRESSED, ${e.message}`)}}};await Promise.all([go(),go(),go(),go(),go()]);
+ o.textContent=`part ${q.get('part')}${q.get('of')?'.'+q.get('piece'):''}: ${pressed} pressed, ${links} outside links\n`+[...new Set(out)].join('\n')})().catch(e=>o.textContent='STOPPED '+e.message);
+</script>

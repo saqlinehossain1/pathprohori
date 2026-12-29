@@ -1,373 +1,293 @@
-import React, { useState, useEffect, useContext } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, Map as MapIcon, MapPin, MessageCircle, Pencil, Trash2, Users } from 'lucide-react';
+import Button from '../components/common/Button';
+import EmptyState from '../components/common/EmptyState';
+import ErrorBoundary from '../components/common/ErrorBoundary';
+import ErrorState from '../components/common/ErrorState';
+import Skeleton from '../components/common/Skeleton';
+import { Face } from '../components/home/HomeParts';
+import HomeMap from '../components/home/HomeMap';
+import CommentBox from '../components/incidents/CommentBox';
+import CommentCard from '../components/incidents/CommentCard';
+import DangerForm from '../components/incidents/DangerForm';
+import { dangerPin, DangerSign, LEVELS } from '../components/incidents/dangerKinds';
+import { timeLeft, Tool, Votes } from '../components/incidents/DangerRow';
+import { isResponder } from '../components/layout/navigation';
 import { AuthContext } from '../context/AuthContext';
-import incidentApi from '../api/incidentApi';
-import Card from '../components/common/Card';
-import Badge from '../components/common/Badge';
-import LoadingSpinner from '../components/common/LoadingSpinner';
-import CommentList from '../components/discussion/CommentList';
-import NewCommentForm from '../components/discussion/NewCommentForm';
-import EditIncidentModal from '../components/incidents/EditIncidentModal';
-import { ArrowLeft, MapPin, ThumbsUp, ThumbsDown, MessageSquare, CheckCircle2, Navigation, Trash2, Edit3, User } from 'lucide-react';
+import { useConfirm, useToast } from '../context/FeedbackContext';
+import { idOf } from '../hooks/useIncidents';
+import { useIncidentThread } from '../hooks/useIncidentThread';
+import { ago } from '../utils/ago';
+import { cn } from '../utils/cn';
+import { formatDistance } from '../utils/format';
+import { CONNECTION_MESSAGES, getFailureKind } from '../utils/requestError';
 
-export const IncidentDiscussion = () => {
+const PRESS = 'cursor-pointer transition-transform duration-quick ease-settle active:scale-[0.96]';
+const CARD = 'rounded-sheet bg-surface shadow-raise';
+const FEED = '/live-danger-feed';
+const COMMENTS_AT_ONCE = 20;
+
+/** The report itself: what, where, and whether it is still there. */
+const Report = ({ report, now, position, onVote, onEdit, onDelete }) => {
+  const [isPhotoBroken, setIsPhotoBroken] = useState(false);
+  const [isMapOpen, setIsMapOpen] = useState(false);
+  const { title, level, metres, at, locationName, description, imageUrl, expiresAt, reportedBy } = report;
+  const isOver = expiresAt && new Date(expiresAt) < now;
+  const pins = useMemo(() => (at ? [{ id: 'danger', at, icon: dangerPin(level, true), name: `${LEVELS[level]}: ${title}`, onOpen: () => {} }] : []), [at?.[0], at?.[1], level, title]);
+
+  const map = useRef(null);
+  useEffect(() => {
+    if (isMapOpen) map.current?.scrollIntoView({ block: 'nearest' });
+  }, [isMapOpen]);
+  const spots = useMemo(() => pins.map((pin) => pin.at), [pins]);
+
+  return (
+    <>
+      <section className="surface-deep streets overflow-hidden rounded-sheet p-5 shadow-float">
+        <div className="flex items-start gap-4">
+          <DangerSign level={level} title={title} className="h-14 w-14 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <h2 className="break-words text-title">{title}</h2>
+            <p className="mt-1 text-deep-muted">
+              <b className="text-deep-on">{LEVELS[level]}</b>
+              {metres !== null && <> · <span className="whitespace-nowrap tabular-nums">{formatDistance(metres)}</span></>}
+              {' · '}
+              <span className="whitespace-nowrap tabular-nums">{ago(report.createdAt, now)}</span>
+              {report.isEdited && ' · edited'}
+            </p>
+          </div>
+        </div>
+        <p className="mt-3 flex gap-2">
+          <MapPin className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 break-words">{locationName}</span>
+        </p>
+      </section>
+
+      <div className={cn(CARD, 'mt-3 space-y-3 p-4')}>
+        {description?.trim() && <p className="whitespace-pre-line text-pretty break-words">{description.trim()}</p>}
+        {imageUrl && !isPhotoBroken && (
+          <a href={imageUrl} target="_blank" rel="noreferrer" aria-label="Open the photo" className="block">
+            <img src={imageUrl} alt="" onError={() => setIsPhotoBroken(true)} className="h-52 w-full rounded-control bg-tint object-cover" />
+          </a>
+        )}
+        {reportedBy?.name && (
+          <p className="flex items-center gap-2.5 text-small text-muted">
+            <Face name={reportedBy.name} photo={reportedBy.avatarUrl} className="h-8 w-8 text-small" />
+            <span className="min-w-0 break-words">Reported by {report.isMine ? 'you' : reportedBy.name}</span>
+          </p>
+        )}
+        {report.isConfirmed && (
+          <p className="flex items-center gap-1.5 text-small font-semibold text-primary">
+            <Users className="h-[18px] w-[18px]" aria-hidden="true" />
+            Confirmed by many people
+          </p>
+        )}
+        {expiresAt && <p className="text-small text-muted">{isOver ? 'This report is old. It is no longer in the list.' : `Goes away in ${timeLeft(expiresAt, now)}`}</p>}
+        <Votes danger={report} onVote={onVote} />
+        <div className="flex flex-wrap gap-x-6">
+          {at && <Tool icon={MapIcon} aria-expanded={isMapOpen} onClick={() => setIsMapOpen(!isMapOpen)}>{isMapOpen ? 'Hide the map' : 'See it on the map'}</Tool>}
+          {onEdit && <Tool icon={Pencil} onClick={onEdit}>Edit report</Tool>}
+          {onDelete && <Tool icon={Trash2} onClick={onDelete}>Delete report</Tool>}
+        </div>
+        {isMapOpen && at && (
+          <div ref={map} className="h-60 scroll-m-4 overflow-hidden rounded-control">
+            <HomeMap you={position} pins={pins} fitTo={spots} focus={spots[0]} />
+          </div>
+        )}
+      </div>
+    </>
+  );
+};
+
+/** One danger report and what people say about it. The place to write stays at the bottom, beside SOS. */
+const Discussion = () => {
   const { id } = useParams();
   const { user } = useContext(AuthContext);
   const navigate = useNavigate();
+  const { hash, key: visit } = useLocation();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const thread = useIncidentThread(id);
+  const { report, status, now, userId } = thread;
+  const [target, setTarget] = useState(null); // what the box writes, see CommentBox
+  const [isEditing, setIsEditing] = useState(false);
+  const [limit, setLimit] = useState(COMMENTS_AT_ONCE);
+  const [seen, setSeen] = useState(null); // the comment just sent, to bring into view
+  const talk = useRef(null);
+  const canManageAll = isResponder(user);
+  const isReady = status === 'ready' && Boolean(report);
 
-  const [incident, setIncident] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [submittingComment, setSubmittingComment] = useState(false);
-  const [showEditModal, setShowEditModal] = useState(false);
-  const [userLocation, setUserLocation] = useState({ lat: 23.8103, lng: 90.4125 });
-
-  // Get live phone GPS position for real-time distance calculation
+  // From "3 comments" straight to the comments.
   useEffect(() => {
-    if ('geolocation' in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          setUserLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        },
-        (err) => console.warn('[GPS Geolocation] Defaulting to Dhaka center:', err.message),
-        { enableHighAccuracy: true, timeout: 10000 }
-      );
-    }
-  }, []);
-
-  const fetchIncident = async () => {
-    try {
-      setLoading(true);
-      const data = await incidentApi.getIncidentById(id);
-      setIncident(data);
-    } catch (err) {
-      console.error('Failed to load incident thread:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+    if (isReady && hash === '#comments') talk.current?.scrollIntoView({ block: 'start' });
+  }, [isReady]);
 
   useEffect(() => {
-    if (id) fetchIncident();
-  }, [id]);
+    if (seen) document.getElementById(`said-${seen}`)?.scrollIntoView({ block: 'nearest' });
+  }, [seen]);
 
-  const handleVoteIncident = async (voteType) => {
-    if (!incident) return;
-    try {
-      const updated = await incidentApi.voteIncident(incident._id, voteType);
-      setIncident(updated);
-    } catch (err) {
-      console.error('Failed to vote on report:', err);
-    }
+  // What is being answered or changed stays in view above the box.
+  useEffect(() => {
+    const on = target?.reply || target?.comment;
+    if (on) document.getElementById(`said-${on._id}`)?.scrollIntoView({ block: 'nearest' });
+  }, [target]);
+
+  const back = () => (visit === 'default' ? navigate(FEED, { replace: true }) : navigate(-1));
+
+  // Someone else may have removed the comment or the whole report. Loading again shows which.
+  const checkGone = (error) => {
+    if (error.response?.status !== 404) return false;
+    thread.load(true);
+    return true;
+  };
+  const tellFailure = (error, what) => {
+    console.error(what, error);
+    if (checkGone(error)) toast('This was removed by someone.', 'error');
+    else toast(`${what} ${CONNECTION_MESSAGES[getFailureKind(error)] || 'Try again.'}`, 'error');
   };
 
-  const handleUpdateIncident = async (incidentId, updateData) => {
+  const send = async (fields) => {
+    const { comment, reply, isEdit } = target || {};
     try {
-      const updated = await incidentApi.updateIncident(incidentId, updateData);
-      setIncident(updated);
-    } catch (err) {
-      console.error('Failed to edit incident:', err);
-    }
-  };
-
-  const handleDeleteIncident = async () => {
-    if (!incident) return;
-    if (window.confirm('Delete this hazard report and its Cloudinary photo asset?')) {
-      try {
-        await incidentApi.deleteIncident(incident._id);
-        navigate('/live-danger-feed');
-      } catch (err) {
-        console.error('Failed to delete incident:', err);
+      if (reply) await thread.updateReply(comment._id, reply._id, fields.text);
+      else if (isEdit) await thread.updateComment(comment._id, fields);
+      else if (comment) {
+        const saved = await thread.addReply(comment._id, fields.text);
+        setSeen(saved.comments.find((item) => item._id === comment._id)?.replies.at(-1)?._id);
+      } else {
+        const saved = await thread.addComment(fields);
+        setSeen(saved.comments[0]?._id);
       }
+      setTarget(null);
+    } catch (error) {
+      if (checkGone(error)) error.isGone = true;
+      throw error;
     }
   };
 
-  const handleAddComment = async (commentData) => {
-    if (!incident) return;
+  const removeSaid = async (comment, reply) => {
+    const what = reply ? 'reply' : 'comment';
+    const message = !reply && comment.replies?.length ? 'Its replies will be deleted too. This cannot be undone.' : 'This cannot be undone.';
+    if (!(await confirm({ title: `Delete this ${what}?`, message, confirmLabel: `Delete ${what}`, danger: true }))) return;
     try {
-      setSubmittingComment(true);
-      const updatedIncident = await incidentApi.addComment(incident._id, commentData);
-      setIncident(updatedIncident);
-    } catch (err) {
-      console.error('Failed to post comment:', err);
-    } finally {
-      setSubmittingComment(false);
+      await (reply ? thread.deleteReply(comment._id, reply._id) : thread.deleteComment(comment._id));
+      if (target && (target.reply?._id === reply?._id || !reply) && target.comment._id === comment._id) setTarget(null);
+      toast(`${reply ? 'Reply' : 'Comment'} deleted`);
+    } catch (error) {
+      tellFailure(error, `The ${what} was not deleted.`);
     }
   };
 
-  const handleUpdateComment = async (commentId, commentData) => {
-    if (!incident) return;
+  const removeReport = async () => {
+    if (!(await confirm({ title: 'Delete this report?', message: `“${report.title}” and its comments will be gone for everyone. This cannot be undone.`, confirmLabel: 'Delete report', danger: true }))) return;
     try {
-      const updatedIncident = await incidentApi.updateComment(incident._id, commentId, commentData);
-      setIncident(updatedIncident);
-    } catch (err) {
-      console.error('Failed to edit comment:', err);
+      await thread.remove();
+      toast('Report deleted');
+      navigate(FEED, { replace: true });
+    } catch (error) {
+      tellFailure(error, 'The report was not deleted.');
     }
   };
 
-  const handleDeleteComment = async (commentId) => {
-    if (!incident) return;
-    try {
-      const updatedIncident = await incidentApi.deleteComment(incident._id, commentId);
-      setIncident(updatedIncident);
-    } catch (err) {
-      console.error('Failed to delete comment:', err);
-    }
-  };
-
-  const handleVoteComment = async (commentId, voteType) => {
-    if (!incident) return;
-    try {
-      const updatedIncident = await incidentApi.voteComment(incident._id, commentId, voteType);
-      setIncident(updatedIncident);
-    } catch (err) {
-      console.error('Failed to vote comment:', err);
-    }
-  };
-
-  const handleReplyComment = async (commentId, text) => {
-    if (!incident) return;
-    try {
-      const updatedIncident = await incidentApi.addCommentReply(incident._id, commentId, text);
-      setIncident(updatedIncident);
-    } catch (err) {
-      console.error('Failed to reply to comment:', err);
-    }
-  };
-
-  const handleUpdateReply = async (commentId, replyId, text) => {
-    if (!incident) return;
-    try {
-      const updatedIncident = await incidentApi.updateCommentReply(incident._id, commentId, replyId, text);
-      setIncident(updatedIncident);
-    } catch (err) {
-      console.error('Failed to edit reply:', err);
-    }
-  };
-
-  const handleDeleteReply = async (commentId, replyId) => {
-    if (!incident) return;
-    try {
-      const updatedIncident = await incidentApi.deleteCommentReply(incident._id, commentId, replyId);
-      setIncident(updatedIncident);
-    } catch (err) {
-      console.error('Failed to delete reply:', err);
-    }
-  };
-
-  if (loading) {
-    return <LoadingSpinner label="Loading Discussion Thread..." />;
-  }
-
-  if (!incident) {
-    return (
-      <Card className="text-center py-12 border-slate-200/80 shadow-card">
-        <p className="text-sm font-extrabold text-slate-900 font-display">Incident not found.</p>
-        <Link to="/live-danger-feed" className="text-xs text-rose-600 font-extrabold hover:underline mt-2 block font-display">
-          Return to Danger Feed
-        </Link>
-      </Card>
-    );
-  }
-
-  // Calculate live dynamic distance from user GPS to incident coordinates
-  const calculateLiveDistanceText = () => {
-    const coords = incident.location?.coordinates;
-    if (!coords || coords.length < 2 || !userLocation.lat || !userLocation.lng) return '0.8 km';
-    const incLng = coords[0];
-    const incLat = coords[1];
-
-    const R = 6371; // Radius of earth in km
-    const dLat = ((incLat - userLocation.lat) * Math.PI) / 180;
-    const dLon = ((incLng - userLocation.lng) * Math.PI) / 180;
-    const a =
-      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-      Math.cos((userLocation.lat * Math.PI) / 180) *
-        Math.cos((incLat * Math.PI) / 180) *
-        Math.sin(dLon / 2) *
-        Math.sin(dLon / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    const dist = R * c;
-    return dist < 1 ? `${Math.round(dist * 1000)} m` : `${(Math.round(dist * 10) / 10).toFixed(1)} km`;
-  };
-
-  const userIdStr = user?._id?.toString() || user?.id?.toString() || '';
-  const reportedByObj = (incident.reportedBy && typeof incident.reportedBy === 'object') ? incident.reportedBy : null;
-  const reportedByStr = typeof incident.reportedBy === 'string' ? incident.reportedBy : reportedByObj?._id ? reportedByObj._id.toString() : '';
-
-  const isOwner = Boolean(userIdStr && reportedByStr && userIdStr === reportedByStr);
-  const isAdminOrOperator = ['admin', 'operator'].includes(user?.role);
-  const canManage = isOwner || isAdminOrOperator;
-
-  // Real-time instant avatar & name resolution for incident reporter
-  const reporterAvatar = (isOwner ? user?.avatarUrl : null) || reportedByObj?.avatarUrl || '';
-  const reporterName = (isOwner ? user?.name : null) || reportedByObj?.name || 'Commuter';
-
-  const upvoteList = Array.isArray(incident.upvotes) ? incident.upvotes : [];
-  const downvoteList = Array.isArray(incident.downvotes) ? incident.downvotes : [];
-
-  const isUpvoted = upvoteList.some((uId) => (typeof uId === 'string' ? uId : uId._id || uId) === userIdStr);
-  const isDownvoted = downvoteList.some((uId) => (typeof uId === 'string' ? uId : uId._id || uId) === userIdStr);
-
-  const realDistanceText = calculateLiveDistanceText();
+  const comments = report?.comments || [];
+  const canManage = report?.isMine || canManageAll;
 
   return (
-    <div className="space-y-4 max-w-4xl mx-auto pb-4 animate-page-enter">
-      {/* Slim Top Thread Bar */}
-      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Link
-            to="/live-danger-feed"
-            title="Back to Threats Feed"
-            aria-label="Back to Threats Feed"
-            className="w-9 h-9 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center shrink-0 shadow-2xs transition-colors active:scale-95"
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </Link>
-          <h1 className="text-base sm:text-xl font-black text-slate-900 tracking-tight font-display truncate">
-            Thread
-          </h1>
+    <div className="relative h-full">
+      {/* inert: what the form covers cannot be reached by keyboard or screen reader. */}
+      <div {...(isEditing ? { inert: '' } : {})} className="mx-auto flex h-full w-full max-w-xl flex-col">
+        <div className="flex shrink-0 items-center gap-1 px-4">
+          <button type="button" aria-label="Back" onClick={back} className={cn('-ml-2 grid h-12 w-12 shrink-0 place-items-center rounded-full', PRESS)}>
+            <ArrowLeft className="h-6 w-6" aria-hidden="true" />
+          </button>
+          <h1 className="text-title">Danger report</h1>
         </div>
-
-        {canManage && (
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setShowEditModal(true)}
-              title="Edit Incident Report"
-              aria-label="Edit Incident Report"
-              className="w-9 h-9 rounded-full bg-slate-900 hover:bg-slate-800 text-white flex items-center justify-center transition-all shadow-2xs cursor-pointer active:scale-95"
-            >
-              <Edit3 className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={handleDeleteIncident}
-              title="Delete Report"
-              aria-label="Delete Report"
-              className="w-9 h-9 rounded-full bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 flex items-center justify-center transition-all cursor-pointer active:scale-95"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-5 pt-1">
+          {status === 'loading' && (
+            <div role="status" className="space-y-3">
+              <span className="sr-only">Loading the report</span>
+              <Skeleton className="h-36 rounded-sheet" />
+              <Skeleton className="h-48 rounded-sheet" />
+              <Skeleton className="h-28 rounded-sheet" />
+            </div>
+          )}
+          {status === 'failed' && <div className={CARD}><ErrorState title="Could not load this report" onRetry={() => thread.load()} /></div>}
+          {status === 'gone' && (
+            <div className={CARD}>
+              <EmptyState icon={MessageCircle} title="This report is gone" message="It was deleted, or its time ran out." action={<Button variant="secondary" onClick={() => navigate(FEED, { replace: true })}>See other dangers</Button>} />
+            </div>
+          )}
+          {isReady && (
+            <>
+              <Report
+                report={report}
+                now={now}
+                position={thread.position}
+                onVote={(type) => thread.vote(type).catch((error) => tellFailure(error, 'Your answer was not saved.'))}
+                onEdit={canManage ? () => setIsEditing(true) : undefined}
+                onDelete={canManage ? removeReport : undefined}
+              />
+              <h2 ref={talk} className="scroll-mt-2 pb-2 pt-6 text-title">
+                Comments {comments.length > 0 && <span className="tabular-nums text-muted">{comments.length}</span>}
+              </h2>
+              {comments.length ? (
+                <ul className="space-y-3">
+                  {comments.slice(0, limit).map((comment) => (
+                    <CommentCard
+                      key={comment._id}
+                      comment={comment}
+                      userId={userId}
+                      reporterId={idOf(report.reportedBy)}
+                      canManageAll={canManageAll}
+                      now={now}
+                      onVote={(commentId, type) => thread.voteComment(commentId, type).catch((error) => tellFailure(error, 'Your answer was not saved.'))}
+                      onReply={(to) => setTarget({ comment: to })}
+                      onEdit={(on, reply) => setTarget({ comment: on, reply, isEdit: true })}
+                      onDelete={removeSaid}
+                    />
+                  ))}
+                </ul>
+              ) : (
+                <div className={CARD}><EmptyState icon={MessageCircle} title="No comments yet" message="Have you been there? Tell others what you saw." /></div>
+              )}
+              {comments.length > limit && (
+                <Button variant="secondary" className="mt-3 w-full" onClick={() => setLimit(limit + COMMENTS_AT_ONCE)}>
+                  Show {Math.min(COMMENTS_AT_ONCE, comments.length - limit)} more
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+        {isReady && (
+          <div data-foot className="relative z-20 shrink-0 px-4 pb-2">
+            <div className="pointer-events-none absolute inset-x-0 bottom-full h-5 bg-gradient-to-t from-page to-transparent" aria-hidden="true" />
+            <CommentBox target={target} userId={userId} onSend={send} onCancel={() => setTarget(null)} />
           </div>
         )}
       </div>
-
-      {/* Main Incident Overview Hero Card */}
-      <Card className="space-y-4 border-slate-200/80 shadow-card">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-2xl font-black text-slate-900 font-display">{incident.title}</h1>
-              <Badge variant={incident.severity === 'High Alert' ? 'highAlert' : 'medSeverity'}>
-                {incident.severity}
-              </Badge>
-              {(incident.isVerified || incident.upvotes?.length >= 10) && (
-                <Badge variant="verified">
-                  <CheckCircle2 className="w-3 h-3 text-sky-600" />
-                  Community Verified
-                </Badge>
-              )}
-            </div>
-
-            {/* Real GPS Live Distance & Author Info Banner */}
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <p className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5 font-display">
-                <MapPin className="w-4 h-4 text-rose-600" />
-                {incident.locationName}
-              </p>
-              <span className="px-3 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-extrabold flex items-center gap-1.5 shadow-xs">
-                <Navigation className="w-3.5 h-3.5 text-rose-600 animate-pulse" />
-                {realDistanceText} away from your live GPS position
-              </span>
-
-              <span className="flex items-center gap-2 font-extrabold text-slate-800 bg-slate-50 px-3 py-1 rounded-full border border-slate-200 text-[11px] shadow-xs font-display">
-                {reporterAvatar ? (
-                  <img src={reporterAvatar} alt={reporterName} className="w-5 h-5 rounded-full object-cover border border-slate-300 shadow-xs" />
-                ) : (
-                  <div className="w-5 h-5 rounded-full bg-slate-900 text-white font-black text-[10px] flex items-center justify-center shadow-xs">
-                    {reporterName ? reporterName.charAt(0).toUpperCase() : 'U'}
-                  </div>
-                )}
-                <span>Posted by {reporterName}</span>
-              </span>
-
-              {incident.isEdited && (
-                <span className="text-[10px] text-slate-400 font-normal italic opacity-70 ml-1">(edited)</span>
-              )}
-            </div>
-          </div>
-
-          {/* Icon-Only Exclusive Upvote / Downvote Pills */}
-          <div className="inline-flex items-center bg-slate-50 border border-slate-200 rounded-2xl p-1 gap-1 shadow-xs">
-            <button
-              type="button"
-              onClick={() => handleVoteIncident('up')}
-              title="Confirm / Upvote"
-              className={`px-3.5 py-2 rounded-xl flex items-center gap-1.5 text-xs font-extrabold transition-all cursor-pointer ${
-                isUpvoted ? 'bg-slate-900 text-white shadow-xs ring-2 ring-rose-500/30' : 'text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              <ThumbsUp className={`w-4 h-4 ${isUpvoted ? 'fill-white' : ''}`} />
-              <span>{upvoteList.length}</span>
-            </button>
-
-            <div className="w-[1px] h-4 bg-slate-200"></div>
-
-            <button
-              type="button"
-              onClick={() => handleVoteIncident('down')}
-              title="Downvote / Dispute"
-              className={`px-3.5 py-2 rounded-xl flex items-center gap-1.5 text-xs font-extrabold transition-all cursor-pointer ${
-                isDownvoted ? 'bg-rose-600 text-white shadow-xs' : 'text-slate-500 hover:bg-rose-50 hover:text-rose-600'
-              }`}
-            >
-              <ThumbsDown className={`w-4 h-4 ${isDownvoted ? 'fill-white' : ''}`} />
-              <span>{downvoteList.length}</span>
-            </button>
-          </div>
-        </div>
-
-        <p className="text-sm text-[#4A3D46] font-medium leading-relaxed">
-          {incident.description}
-        </p>
-
-        {/* Full Image Display without Crop */}
-        {incident.imageUrl && (
-          <div className="rounded-3xl overflow-hidden bg-[#F9F8FA] border border-[#E0D5DC] flex items-center justify-center max-h-96 p-1">
-            <img src={incident.imageUrl} alt={incident.title} className="w-full max-h-96 object-contain rounded-2xl" />
-          </div>
-        )}
-      </Card>
-
-      {/* Community Comments Section */}
-      <div className="space-y-4">
-        <h3 className="text-lg font-extrabold text-slate-900 flex items-center gap-2 font-display">
-          <MessageSquare className="w-5 h-5 text-rose-600" />
-          Community Discussion ({incident.comments?.length || 0})
-        </h3>
-
-        <NewCommentForm onSubmit={handleAddComment} loading={submittingComment} />
-
-        <CommentList
-          comments={incident.comments}
-          incidentId={incident._id}
-          onVoteComment={handleVoteComment}
-          onReplyComment={handleReplyComment}
-          onUpdateComment={handleUpdateComment}
-          onDeleteComment={handleDeleteComment}
-          onUpdateReply={handleUpdateReply}
-          onDeleteReply={handleDeleteReply}
+      {isEditing && report && (
+        <DangerForm
+          incident={report}
+          here={null}
+          onClose={() => setIsEditing(false)}
+          onSave={async (fields) => {
+            await thread.update(fields);
+            setIsEditing(false);
+            toast('Report saved');
+          }}
         />
-      </div>
-
-      {/* Edit Incident Modal */}
-      <EditIncidentModal
-        isOpen={showEditModal}
-        onClose={() => setShowEditModal(false)}
-        onSubmit={handleUpdateIncident}
-        incident={incident}
-      />
+      )}
     </div>
+  );
+};
+
+export const IncidentDiscussion = () => {
+  const { id } = useParams();
+  return (
+    <ErrorBoundary>
+      <Discussion key={id} />
+    </ErrorBoundary>
   );
 };
 

@@ -32,6 +32,7 @@ export const useTrip = () => {
   const fetchActiveTrip = useCallback(async () => {
     try {
       setLoading(true);
+      setError(null);
       const data = await tripApi.getActiveTrip();
       setActiveTrip(data);
     } catch (err) {

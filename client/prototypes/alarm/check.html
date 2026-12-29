@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><body><pre id="o">running</pre><script>
+// Preview only: opens every sample at one phone size, lists what does not fit, then presses through each version.
+const wait=ms=>new Promise(r=>setTimeout(r,ms)),out=[],q=new URLSearchParams(location.search),[w,h]=q.get('z').split('x'),v=q.get('v');
+const open=async s=>{const f=document.createElement('iframe');f.style=`width:${w}px;height:${h}px;border:0`;f.src=`alarm.html?v=${v}&s=${s}`;document.body.append(f);await new Promise(r=>f.onload=r);for(let i=0;i<60&&!f.contentDocument.querySelector('main');i++)await wait(100);await wait(250);return f};
+const by=(f,t)=>[...f.contentDocument.querySelectorAll('button,a')].find(b=>(b.ariaLabel||b.textContent).trim().startsWith(t));
+const seen=(f,b)=>{const r=b.getBoundingClientRect();return [r.top+4,r.bottom-4].every(y=>b.contains(f.contentDocument.elementFromPoint(r.x+r.width/2,y)))};
+const until=async(t,ms=4000)=>{for(let i=0;i<ms/100;i++){if(t())return true;await wait(100)}return false};
+(async()=>{let n=0;for(const s of ['count&still','sending','sent','partial','none','failed','wrong','checking','off','cancelled','alert','old','noloc','quiet','over']){const f=await open(s),d=f.contentDocument;n++;
+ if(d.documentElement.scrollWidth>w)out.push(s+': wider than screen');
+ for(const b of d.querySelectorAll('button,a')){if(b.closest('.leaflet-container')||/OpenStreetMap/.test(b.textContent))continue;const r=b.getBoundingClientRect(),t=(b.ariaLabel||b.textContent).slice(0,20);if(r.width<44||r.height<44)out.push(`${s}: small ${t} ${Math.round(r.width)}x${Math.round(r.height)}`);if(!seen(f,b))out.push(s+': not in view '+t);if(b.scrollWidth>b.clientWidth+1)out.push(s+': cut '+t)}
+ const pin=d.querySelector('#pin');if(pin&&!seen(f,pin))out.push(s+': PIN field not in view');f.remove()}
+ const f=await open('count'),txt=()=>f.contentDocument.body.textContent,type=async p=>{const i=f.contentDocument.querySelector('#pin');if(i){Object.getOwnPropertyDescriptor(f.contentWindow.HTMLInputElement.prototype,'value').set.call(i,p);i.dispatchEvent(new f.contentWindow.Event('input',{bubbles:true}))}else for(const c of p){by(f,c).click();await wait(30)}};
+ by(f,'Send now').click();out.push('flow sent '+await until(()=>/Alarm sent/.test(txt())));if(v==='c'){by(f,"I'm safe").click();await wait(100)}
+ await type('0000');out.push('flow wrong '+await until(()=>/Wrong PIN/.test(txt())));await type('1234');out.push('flow off '+await until(()=>/Alarm is off/.test(txt())));
+ o.textContent=n+' screens '+v+' '+w+'x'+h+'\n'+[...new Set(out)].join('\n')+'\nEND'})().catch(e=>o.textContent='ERROR '+e.message+'\n'+out.join('\n')+'\nEND')
+</script>

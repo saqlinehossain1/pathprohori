@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8"><body><pre id="o">running</pre><script>
+// Preview only: does the open page follow what happens? Changes the sample answer while the real page is open.
+const wait=(ms)=>new Promise(r=>setTimeout(r,ms)),out=[];
+const start=async(s)=>{document.querySelector('iframe')?.remove();const f=document.createElement('iframe');f.style='width:390px;height:844px;border:0';f.src=`../app/app.html?p=/track/x&s=shared-${s}`;document.body.append(f);await new Promise(r=>f.onload=r);const w=f.contentWindow,d=f.contentDocument;
+ for(let i=0;i<80&&!d.querySelector('h1,[role=alert]');i++)await wait(100);
+ return {w,d,h:()=>d.querySelector('h1')?.textContent,has:(t)=>d.body.innerText.includes(t),to:async(x,ev,data={tripId:'t1'})=>{w.previewShared=x;ev==='online'?w.dispatchEvent(new w.Event('online')):w.previewDeliver(ev,data);await wait(700)}}};
+const is=(what,ok)=>out.push((ok?'ok   ':'FAIL ')+what);
+(async()=>{
+ let p=await start('live');
+ is('opens calm',p.h()==='Nadia is on the way');
+ await p.to('alarm','TRIP_STATUS_UPDATED',{tripId:'other'});is('ignores another ride',p.h()==='Nadia is on the way');
+ await p.to('alarm','TRIP_STATUS_UPDATED');is('alarm shows by itself',p.h()==='Nadia needs help'&&p.d.title.startsWith('Nadia needs help'));
+ await p.to('failed','online');is('alarm stays when this phone is offline, and says so',p.h()==='Nadia needs help'&&p.has('No connection'));
+ await p.to('live','online');is('alarm over',p.h()==='The alarm is over'&&!p.has('No connection'));
+ await p.to('live','TRACKING_LOCATION_UPDATE',{coords:{lat:23.735,lng:90.398},batteryLevel:9,trackingMode:'NORMAL'});is('new battery level',p.has('Battery 9%'));
+ await p.to('arrived','TRIP_STATUS_UPDATED');is('arrival shows by itself, with the name',p.h()==='Nadia arrived');
+ p=await start('live');await p.to('failed','online');is('offline here is not blamed on their phone',p.h()==='No connection'&&p.has('Last near')||p.has('The last place we know'));
+ await p.to('unsafe','TRACKING_LOCATION_UPDATE',{coords:{lat:23.735,lng:90.398},trackingMode:'UNSAFE'});is('unsafe shows by itself',/may not be safe/.test(p.h()));
+ await p.to('expired','online');is('ended link keeps the number it knew',p.h()==='This link has ended'&&!!p.d.querySelector('a[href^="tel:01"]'));
+ p=await start('failed');is('did not load',p.has('Could not load their ride'));
+ p.w.previewShared='live';[...p.d.querySelectorAll('button')].find(b=>/Try again/.test(b.textContent)).click();await wait(1500);is('try again works',p.h()==='Nadia is on the way');
+ p=await start('live');p.w.navigator.clipboard.writeText=async()=>{};p.d.querySelector('[aria-label="Copy this link"]').click();await wait(300);is('copy says so',p.has('Link copied'));
+ for(let i=0;i<30&&!p.d.querySelector('.leaflet-marker-icon img');i++)await wait(100);const pic=p.d.querySelector('.leaflet-marker-icon img').getBoundingClientRect();is('a tall photo fills the circle on the map',pic.width>=42&&pic.height>=42);
+ is('map loaded',!!p.d.querySelector('.leaflet-container'));
+ o.textContent=out.join('\n')})().catch(e=>o.textContent=out.join('\n')+'\nSTOPPED '+e.stack)
+</script>

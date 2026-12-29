@@ -1,4 +1,5 @@
 import React from 'react';
+import ErrorState from './ErrorState';
 
 export class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -17,9 +18,12 @@ export class ErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return this.props.fallback || (
-        <div className="p-4 bg-rose-900/40 border border-rose-500/50 rounded-2xl text-rose-200 text-xs">
-          ⚠️ Map Rendering Error caught safely. Please refresh your browser.
-        </div>
+        <ErrorState
+          title="This part could not be shown"
+          message="Reload the page to try again."
+          retryLabel="Reload"
+          onRetry={() => window.location.reload()}
+        />
       );
     }
     return this.props.children;

@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>Quiet bar</title>
+<style>
+body{margin:0;padding:28px;background:#dfe5f1;font:600 17px/1.4 'Plus Jakarta Sans','Segoe UI',sans-serif;color:#10182c;display:flex;gap:28px;width:max-content}
+figure{margin:0;width:390px}figcaption{height:60px}figcaption b{font-size:22px;display:block}
+.p{position:relative;width:390px;height:760px;border-radius:32px;overflow:hidden;box-shadow:0 10px 40px #10182c30}iframe{width:390px;height:760px;border:0}
+.bar{position:absolute;left:12px;right:12px;display:flex;align-items:center;gap:12px;background:#fff;border-radius:18px;box-shadow:0 6px 24px #10182c33;font-size:16px}
+.bar button{font:700 16px 'Plus Jakarta Sans','Segoe UI',sans-serif;border:0;background:#e6ecfa;color:#1d3fa8;min-height:48px;padding:0 20px;border-radius:14px;margin-left:auto}
+.n{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:conic-gradient(#1d3fa8 70%,#d5dcee 0);position:relative}.n i{position:absolute;inset:4px;background:#fff;border-radius:50%}.n span{position:relative}
+</style>
+<figure><figcaption><b>A: plain words</b>At the top, says what happens</figcaption><div class="p"><iframe src="../app/app.html?offline&s=ride&p=/&theme=light"></iframe><div class="bar" style="top:10px;padding:10px 10px 10px 14px"><div class="n"><i></i><span>7</span></div>Alarm in 7 s<button>Cancel</button></div></div></figure>
+<figure><figcaption><b>B: hidden words</b>Looks like a normal update</figcaption><div class="p"><iframe src="../app/app.html?offline&s=ride&p=/&theme=light"></iframe><div class="bar" style="top:10px;padding:10px 10px 10px 14px"><div class="n"><i></i><span>7</span></div>Updating map<button>Undo</button></div></div></figure>
+<figure><figcaption><b>C: only a number</b>Tap the circle to cancel</figcaption><div class="p"><iframe src="../app/app.html?offline&s=ride&p=/&theme=light"></iframe><div class="bar" style="top:72px;left:auto;width:64px;height:64px;border-radius:50%;justify-content:center;"><div class="n" style="width:52px;height:52px;font-size:20px"><i></i><span>7</span></div></div></div></figure>

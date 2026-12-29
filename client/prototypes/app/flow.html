@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;padding:20px;display:grid;gap:20px;background:#cfd8ea;width:max-content"><script>
+// Preview only: several screens side by side after some presses. ?s=state:path:press>press,…  "=text" types into the search box.
+const wait=(ms)=>new Promise(r=>setTimeout(r,ms)),q=new URLSearchParams(location.search),s=q.get('s').split(','),w=q.get('w')||390,h=q.get('h')||844;document.body.style.gridTemplateColumns=`repeat(${s.length},${w}px)`;
+for(const b of s){const [state,path='/',steps='']=b.split(':'),f=document.createElement('iframe');f.src=`app.html?s=${state}&p=${path}`;f.style=`width:${w}px;height:${h}px;border:0`;document.body.append(f);
+ f.onload=async()=>{await wait(1800);for(const t of steps.split('>').filter(Boolean)){const d=f.contentDocument;if(t[0]==='='){const e=d.querySelector('input');Object.getOwnPropertyDescriptor(f.contentWindow.HTMLInputElement.prototype,'value').set.call(e,t.slice(1));e.dispatchEvent(new f.contentWindow.Event('input',{bubbles:true}));await wait(1500)}else if(t==='~'){const m=d.querySelector('main .overflow-y-auto');if(m)m.scrollTop=9999}else{const e=[...d.querySelectorAll('button')].find(b=>(b.getAttribute('aria-label')||b.textContent).includes(t));e&&e.click()}await wait(450)}}}
+</script>

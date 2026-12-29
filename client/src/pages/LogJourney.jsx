@@ -1,462 +1,277 @@
-import React, { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
-import { useTrip } from '../hooks/useTrip';
-import JourneyForm from '../components/journey/JourneyForm';
-import OngoingJourneyMap from '../components/journey/OngoingJourneyMap';
-import Card from '../components/common/Card';
-import Button from '../components/common/Button';
-import LoadingSpinner from '../components/common/LoadingSpinner';
-import {
-  ShieldCheck,
-  Lightbulb,
-  CheckCircle,
-  Navigation,
-  CheckCircle2,
-  Clock,
-  Trash2,
-  Sparkles,
-  History,
-  X,
-  MapPin,
-  Car,
-  Camera,
-  ChevronRight,
-  Info
-} from 'lucide-react';
+import React, { useContext, useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Navigation } from 'lucide-react';
 import tripApi from '../api/tripApi';
+import Button from '../components/common/Button';
+import Modal from '../components/common/Modal';
+import HomePanel from '../components/home/HomePanel';
+import { useVoice } from '../hooks/useVoice';
+import { getHomeMode, getStatus, isSignalLost } from '../components/home/homeStatus';
+import HomeView from '../components/home/HomeView';
+import PlaceSearch from '../components/journey/PlaceSearch';
+import RideDetails from '../components/journey/RideDetails';
+import RideDone from '../components/journey/RideDone';
+import RideForm from '../components/journey/RideForm';
+import RideHistory from '../components/journey/RideHistory';
+import RideTools from '../components/journey/RideTools';
+import { MakePin } from '../components/setup/SecretFields';
+import AlarmDeactivationForm from '../components/trip/AlarmDeactivationForm';
+import DuressPinModal from '../components/voice/DuressPinModal';
+import { AuthContext } from '../context/AuthContext';
+import { useRideTracking } from '../context/RideTrackingContext';
+import { useBatteryLevel } from '../hooks/useBatteryLevel';
+import { useNearby } from '../hooks/useNearby';
+import { useRoadRoute } from '../hooks/useRoadRoute';
+import { useTrip } from '../hooks/useTrip';
+import { getLastSignal } from '../utils/lastSignal';
+import { getRecentPlaces, toPoint } from '../utils/places';
+import { CONNECTION_MESSAGES, getFailureKind } from '../utils/requestError';
+import { isPinMissing } from '../utils/secretErrors';
 
-export const LogJourney = () => {
+const MINUTE = 60 * 1000;
+const DEFAULT_MINUTES = 30;
+// The buttons move in fives.
+const roundMinutes = (minutes) => Math.min(300, Math.max(5, Math.round(minutes / 5) * 5));
+
+// from: null means "where I am now", read again when the ride starts.
+const emptyForm = (chosen) => ({
+  from: null,
+  to: chosen?.destination ? { name: chosen.destination, coords: chosen.destinationCoords } : null,
+  minutes: chosen?.minutes ? roundMinutes(chosen.minutes) : DEFAULT_MINUTES,
+  vehicleType: 'CNG Auto',
+  numberPlate: '',
+  vehicleColor: '',
+  driverDescription: '',
+  photoUrl: '',
+});
+
+const FROM_HINTS = { waiting: 'Finding where you are', off: 'Choose a start point', on: 'Choose a start point' };
+
+/** Fill in, start, follow and finish a ride. */
+export const LogJourney = ({ sideSlot }) => {
+  const { user } = useContext(AuthContext);
+  const { isQuietAlarm } = useVoice();
   const navigate = useNavigate();
-  const {
-    activeTrip,
-    loading: loadingTrip,
-    panicLoading,
-    deactivating,
-    startTrip,
-    triggerPanic,
-    cancelPanic,
-    deactivateAlarm,
-    completeTrip,
-    updateSafetyStatus,
-  } = useTrip();
+  // Home passes the place the person tapped.
+  const { state: chosen } = useLocation();
+  const { activeTrip: trip, signalLossAlert, loading, error: tripError, deactivating, startTrip, deactivateAlarm, refreshActiveTrip } = useTrip();
+  const { position: ridePosition, isOffline } = useRideTracking();
+  const nearby = useNearby({ withDangers: false });
+  const battery = useBatteryLevel(Boolean(trip));
 
-  // Clean empty initial form state (NO hardcoded values)
-  const [formData, setFormData] = useState({
-    numberPlate: '',
-    vehicleType: 'CNG Auto',
-    vehicleColor: '',
-    estimatedTimeMinutes: 30,
-    startingLocation: '',
-    destination: '',
-    startCoords: null,
-    destinationCoords: null,
-    driverDescription: '',
-    journeyNotes: '',
-    photoUrl: '',
-  });
+  const [form, setForm] = useState(() => emptyForm(chosen));
+  const [choosing, setChoosing] = useState(null); // 'from' | 'to'
+  const [recent, setRecent] = useState([]);
+  const [isStarting, setIsStarting] = useState(false);
+  const [startError, setStartError] = useState('');
+  const [dialog, setDialog] = useState(null); // 'arrived' | 'sos' | 'details' | 'history' | 'pin'
+  const [arrived, setArrived] = useState(null);
+  const [now, setNow] = useState(Date.now);
 
-  const [starting, setStarting] = useState(false);
-  const [error, setError] = useState('');
-  const [showCompleteModal, setShowCompleteModal] = useState(false);
+  const hasTrip = Boolean(trip);
+  const guardians = user.guardians || [];
+  const change = (part) => setForm((old) => ({ ...old, ...part }));
 
-  // My Safe Journeys History Modal State
-  const [showHistoryModal, setShowHistoryModal] = useState(false);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [safeJourneys, setSafeJourneys] = useState([]);
-  const [selectedHistoryTrip, setSelectedHistoryTrip] = useState(null);
+  // Every time on the page moves together.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
 
-  const fetchHistory = async () => {
-    setHistoryLoading(true);
-    try {
-      const data = await tripApi.getTripHistory();
-      setSafeJourneys(data || []);
-    } catch (err) {
-      console.error('Failed to fetch safe journey history:', err);
-    } finally {
-      setHistoryLoading(false);
-    }
-  };
+  useEffect(() => {
+    if (hasTrip) return undefined;
+    let cancelled = false;
+    // Only a shortcut, so a failure shows nothing.
+    tripApi
+      .getTripHistory()
+      .then((trips) => !cancelled && setRecent(getRecentPlaces(Array.isArray(trips) ? trips : [])))
+      .catch((error) => console.warn('Could not load recent places:', error.message));
+    return () => {
+      cancelled = true;
+    };
+  }, [hasTrip]);
 
-  const handleOpenHistoryModal = () => {
-    setShowHistoryModal(true);
-    setSelectedHistoryTrip(null);
-    fetchHistory();
-  };
+  const here = nearby.position && { name: nearby.area || 'Where I am now', coords: { lat: nearby.position[0], lng: nearby.position[1] } };
+  const from = form.from || here;
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!formData.startingLocation.trim() || !formData.destination.trim()) {
-      setError('Please provide both starting location and destination address.');
+  // Drawing only. While "from" is the live position the road is looked up once per area, not on every step.
+  const [routeStart, setRouteStart] = useState(null);
+  const startKey = form.from ? `${form.from.name}${form.from.coords?.lat}` : here ? `here${nearby.area}` : '';
+  useEffect(() => setRouteStart(from?.coords || null), [startKey]);
+  const plannedRoute = (trip?.plannedRoute || []).map(toPoint).filter(Boolean);
+  const needsRoute = !plannedRoute.length;
+  const foundRoute = useRoadRoute(
+    needsRoute ? (trip ? trip.startCoords?.lat && trip.startCoords : routeStart) : null,
+    needsRoute ? (trip ? trip.destinationCoords?.lat && trip.destinationCoords : form.to?.coords) : null
+  );
+  const route = needsRoute ? foundRoute : plannedRoute;
+
+  const start = async (hasPin = user.hasNormalPin) => {
+    // Without a PIN nobody could turn an alarm off on this ride.
+    if (!hasPin) {
+      setDialog('pin');
       return;
     }
-
-    setStarting(true);
-    setError('');
-
+    setDialog(null);
+    setIsStarting(true);
+    setStartError('');
     try {
-      await startTrip(formData);
-    } catch (err) {
-      console.error('Start trip error:', err);
-      setError(err.response?.data?.message || 'Failed to start live journey monitoring');
+      await startTrip({
+        vehicleType: form.vehicleType,
+        numberPlate: form.numberPlate.trim(),
+        vehicleColor: form.vehicleColor.trim(),
+        driverDescription: form.driverDescription.trim(),
+        journeyNotes: '',
+        photoUrl: form.photoUrl,
+        estimatedTimeMinutes: form.minutes,
+        startingLocation: from.name,
+        startCoords: from.coords || null,
+        destination: form.to.name,
+        destinationCoords: form.to.coords || null,
+      });
+      setForm(emptyForm());
+    } catch (error) {
+      if (isPinMissing(error)) setDialog('pin');
+      else setStartError(CONNECTION_MESSAGES[getFailureKind(error)] || error.response?.data?.message || 'The ride did not start. Try again.');
     } finally {
-      setStarting(false);
+      setIsStarting(false);
     }
   };
 
-  const handleCompleteTrip = async () => {
-    try {
-      await completeTrip();
-      setShowCompleteModal(true);
-    } catch (err) {
-      console.error('Failed to complete trip:', err);
-      alert('Failed to mark journey completed: ' + (err.response?.data?.message || err.message));
+  const choose = (side, place) => {
+    // Without a place, open the search.
+    if (place === undefined) {
+      setChoosing(side);
+      return;
     }
+    const minutes = place?.minutes ? { minutes: roundMinutes(place.minutes) } : {};
+    change({ [side]: place && { name: place.name, coords: place.coords }, ...minutes });
+    setStartError('');
+    setChoosing(null);
   };
 
-  // Helper to calculate remaining 48-hour privacy countdown
-  const getRemainingHours = (expiresAt) => {
-    if (!expiresAt) return '48 hrs';
-    const expireTime = new Date(expiresAt).getTime();
-    const now = Date.now();
-    const diffHours = Math.max(0, Math.round((expireTime - now) / (1000 * 60 * 60)));
-    return `${diffHours} hrs`;
+  // The server alone knows which PIN was used. Everything here is the same for both.
+  const finishRide = async (pin) => {
+    const ride = { destination: trip.destination, minutes: Math.max(1, Math.round((Date.now() - new Date(trip.createdAt)) / MINUTE)) };
+    await deactivateAlarm(pin, true);
+    setArrived(ride);
+    setDialog(null);
+  };
+  const turnOffSos = async (pin) => {
+    await deactivateAlarm(pin);
+    setDialog(null);
   };
 
-  if (loadingTrip && !activeTrip) {
-    return <LoadingSpinner label="Checking live journey status..." />;
+  if (arrived && !trip) return <RideDone ride={arrived} onClose={() => { setArrived(null); navigate('/'); }} />;
+
+  if (trip) {
+    const mode = getHomeMode({ user, trip, isSignalLost: isSignalLost(trip, isOffline, signalLossAlert), isQuietAlarm });
+    const status = getStatus(mode, { user, trip, lastSignal: getLastSignal(trip), nearby, battery, now });
+    const you = toPoint(ridePosition) || nearby.position;
+    const end = toPoint(trip.destinationCoords);
+    const isCalm = mode === 'ride' || mode === 'lost';
+    return (
+      <>
+        <HomeView
+          mode={mode}
+          status={status}
+          map={you || end ? { you, isLive: mode === 'ride', isFaded: mode === 'lost', route, end } : null}
+          isLocationOff={nearby.locationStatus === 'off'}
+          sideSlot={sideSlot}
+        >
+          <HomePanel
+            mode={mode}
+            trip={trip}
+            nearby={nearby}
+            battery={battery}
+            guardians={guardians}
+            onArrived={() => setDialog('arrived')}
+            onTurnOffSos={() => setDialog('sos')}
+            now={now}
+            go={(path) => (path === '/log-journey' ? setDialog('details') : navigate(path))}
+          />
+          {isCalm && <RideTools trip={trip} />}
+        </HomeView>
+
+        <DuressPinModal
+          isOpen={dialog === 'arrived'}
+          onClose={() => !deactivating && setDialog(null)}
+          loading={deactivating}
+          onDeactivate={finishRide}
+          title="Finish ride"
+          description="Enter your 4-digit PIN to finish this ride."
+        />
+        <Modal isOpen={dialog === 'sos'} onClose={() => setDialog(null)} title="Turn off SOS">
+          <AlarmDeactivationForm onDeactivate={turnOffSos} loading={deactivating} />
+        </Modal>
+        <Modal isOpen={dialog === 'details'} onClose={() => setDialog(null)} title="Ride details">
+          <RideDetails trip={trip} />
+        </Modal>
+      </>
+    );
   }
 
+  // While the ride starts the form stays, so nothing typed is lost if it fails.
+  if (loading && !isStarting) return <HomeView mode="loading" status={getStatus('loading', {})} sideSlot={sideSlot}><HomePanel mode="loading" /></HomeView>;
+
+  const startPoint = toPoint(from?.coords);
+  const end = toPoint(form.to?.coords);
   return (
-    <div className="space-y-4 sm:space-y-5 pb-2 md:pb-6 animate-page-enter">
-      {/* Slim Mobile-First Action Header */}
-      <div className="flex items-center justify-between gap-3 pb-2 border-b border-slate-200/70">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center shrink-0 shadow-2xs">
-            <Navigation className="w-4 h-4" />
+    <div className="relative h-full">
+      <HomeView
+        mode="start"
+        isShort
+        map={startPoint || end ? { you: startPoint, route, end } : null}
+        isLocationOff={nearby.locationStatus === 'off'}
+        sideSlot={sideSlot}
+        foot={
+          form.to && (
+            <>
+              {startError && <p role="alert" className="mb-2 rounded-control bg-surface px-4 py-3 text-small font-medium text-danger shadow-float">{startError}</p>}
+              <Button size="lg" className="w-full !shadow-float" loading={isStarting} loadingText="Starting" onClick={from ? () => start() : () => setChoosing('from')}>
+                {from ? 'Start ride' : 'Choose a start point'}
+                {from && <Navigation className="h-5 w-5" aria-hidden="true" />}
+              </Button>
+            </>
+          )
+        }
+      >
+        {tripError && (
+          <div role="alert" className="flex items-center gap-2 rounded-sheet bg-surface py-2 pl-4 pr-2 shadow-raise">
+            <p className="min-w-0 flex-1 text-small">Could not check if you already have a ride on.</p>
+            <Button variant="ghost" size="sm" onClick={refreshActiveTrip}>Try again</Button>
           </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg sm:text-2xl font-black text-slate-900 tracking-tight font-display truncate">
-                {activeTrip ? 'Live Ride' : 'Log Ride'}
-              </h1>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold whitespace-nowrap">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                {activeTrip ? 'Live' : 'Protected'}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={handleOpenHistoryModal}
-          title="View Safe Trip History"
-          aria-label="Trip History"
-          className="h-9 px-3.5 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold rounded-full transition-all border border-slate-200 shadow-2xs hover:border-slate-300 active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
-        >
-          <History className="w-3.5 h-3.5 text-emerald-600" />
-          <span>History</span>
-        </button>
-      </div>
-
-      {error && (
-        <div className="p-3.5 bg-red-50 text-red-700 text-xs font-semibold rounded-xl border border-red-200 shadow-2xs">
-          {error}
-        </div>
-      )}
-
-      {/* Render Ongoing Journey Map if activeTrip exists */}
-      {activeTrip ? (
-        <OngoingJourneyMap
-          trip={activeTrip}
-          onComplete={handleCompleteTrip}
-          onPanic={triggerPanic}
-          onCancelPanic={cancelPanic}
-          panicLoading={panicLoading}
-          onDeactivateAlarm={deactivateAlarm}
-          deactivating={deactivating}
-          onSafetyStatusChange={updateSafetyStatus}
+        )}
+        <RideForm
+          form={form}
+          change={change}
+          from={from}
+          fromHint={FROM_HINTS[nearby.locationStatus]}
+          recent={recent}
+          guardians={guardians}
+          now={now}
+          onChoose={choose}
+          onSwap={() => change({ from: form.to, to: from })}
+          onOpenHistory={() => setDialog('history')}
+          onAddGuardian={() => navigate('/profile?open=add')}
         />
-      ) : (
-        /* Render Journey Log Form if no activeTrip */
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Main setup panel */}
-          <div className="lg:col-span-8 bento-container p-4 sm:p-6 shadow-card border border-white/80 animate-fade-up">
-            <JourneyForm
-              formData={formData}
-              setFormData={setFormData}
-              onSubmit={handleSubmit}
-              loading={starting}
-            />
-          </div>
-
-          {/* Journey contextual summary rail */}
-          <div className="lg:col-span-4 space-y-4 animate-fade-up">
-            <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-soft space-y-4">
-              <div className="flex items-center gap-2 text-slate-900 font-bold text-xs uppercase tracking-wider border-b border-slate-100 pb-3">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span className="font-display">Monitoring Protocols</span>
-              </div>
-
-              <ul className="space-y-3 text-xs text-slate-600 font-medium">
-                <li className="flex items-start gap-2.5">
-                  <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span>Interactive OpenStreetMap coordinate mapping for guardians & operators.</span>
-                </li>
-                <li className="flex items-start gap-2.5">
-                  <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span>Optional Cloudinary photo check-in for number plate & driver verification.</span>
-                </li>
-                <li className="flex items-start gap-2.5">
-                  <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span>15-second heartbeat loop detecting sudden offline disconnection.</span>
-                </li>
-              </ul>
-
-              <div className="pt-3 border-t border-slate-100">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-500 font-medium">Auto-Purge Lifespan</span>
-                  <span className="font-extrabold text-slate-900 font-mono">48 Hours</span>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-1 font-normal leading-relaxed">
-                  GPS coordinates and evidence photos automatically delete after the retention period.
-                </p>
-              </div>
-            </div>
-
-            <div className="bg-slate-50 border border-slate-200/90 rounded-2xl p-4 shadow-2xs">
-              <div className="flex items-center gap-2 text-slate-800 font-bold text-xs">
-                <Lightbulb className="w-4 h-4 text-amber-600 shrink-0" />
-                <span className="font-display">Commuter Safety Advice</span>
-              </div>
-              <p className="text-xs text-slate-500 mt-1.5 leading-relaxed font-medium">
-                Confirm vehicle license plates match your recorded details prior to boarding any CNG, shuttle, or cab.
-              </p>
-            </div>
-          </div>
-        </div>
+      </HomeView>
+      {choosing && (
+        <PlaceSearch
+          side={choosing}
+          here={here}
+          isLocationOff={nearby.locationStatus === 'off'}
+          onAskLocation={() => { nearby.askForLocation(); setChoosing(null); }}
+          mapStart={form[choosing]?.coords || here?.coords || null}
+          recent={recent}
+          onPick={(place) => choose(choosing, place)}
+          onClose={() => setChoosing(null)}
+        />
       )}
-
-      {/* Completion Modal Popup */}
-      {showCompleteModal && createPortal(
-        <div className="fixed inset-0 z-[9999] bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-4">
-          <Card className="max-w-md w-full p-6 text-center space-y-5 shadow-2xl border-emerald-200 animate-in fade-in zoom-in duration-300">
-            <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 mx-auto flex items-center justify-center border-4 border-emerald-200 shadow-md">
-              <CheckCircle2 className="w-10 h-10" />
-            </div>
-
-            <div className="space-y-2">
-              <h2 className="text-xl font-black text-slate-900 font-display">
-                Journey Completed Safely!
-              </h2>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Thank you for using PATHPROHORI Commuter Protection. Your journey was completed safely.
-              </p>
-            </div>
-
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl text-left space-y-2 text-xs">
-              <div className="flex items-center gap-2 font-extrabold text-slate-800 font-display">
-                <Clock className="w-4 h-4 text-rose-600" />
-                <span>48-Hour Auto-Purge Privacy Policy</span>
-              </div>
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                Your journey location logs, coordinates, and uploaded photos are securely stored for 48 hours for safety tracking, and will be automatically purged from the database after 48 hours.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <Button
-                variant="primary"
-                onClick={() => {
-                  setShowCompleteModal(false);
-                  navigate('/');
-                }}
-                className="w-full py-3 text-xs font-extrabold shadow-md"
-              >
-                <Sparkles className="w-4 h-4 mr-1.5" />
-                Return to Dashboard
-              </Button>
-            </div>
-          </Card>
-        </div>,
-        document.body
-      )}
-
-      {/* My Safe Journeys Modal Dialog */}
-      {showHistoryModal && createPortal(
-        <div className="fixed inset-0 z-[9999] bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-4">
-          <Card className="max-w-2xl w-full max-h-[85vh] flex flex-col p-6 shadow-2xl border-slate-200 animate-in fade-in zoom-in duration-200 relative overflow-hidden">
-            {/* Header */}
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
-                  <ShieldCheck className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-black text-slate-900 font-display">
-                    My Safe Journeys
-                  </h2>
-                  <p className="text-xs text-slate-500 font-medium">
-                    Available in database for 48 hours before auto-purge privacy policy
-                  </p>
-                </div>
-              </div>
-
-              <button
-                onClick={() => {
-                  setShowHistoryModal(false);
-                  setSelectedHistoryTrip(null);
-                }}
-                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-all cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="py-4 overflow-y-auto flex-1 space-y-4">
-              {historyLoading ? (
-                <div className="py-12 text-center text-xs text-slate-500 font-medium">
-                  <LoadingSpinner label="Fetching safe journey history..." />
-                </div>
-              ) : selectedHistoryTrip ? (
-                /* Detailed View of Selected Journey */
-                <div className="space-y-4 animate-in fade-in duration-200">
-                  <button
-                    onClick={() => setSelectedHistoryTrip(null)}
-                    className="text-xs font-bold text-rose-600 hover:text-rose-700 flex items-center gap-1 cursor-pointer font-display mb-2"
-                  >
-                    ← Back to Safe Journeys List
-                  </button>
-
-                  <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="px-3 py-1 bg-emerald-100 text-emerald-800 rounded-full text-xs font-black font-display">
-                        SAFE COMPLETED
-                      </span>
-                      <span className="text-[11px] font-bold text-amber-700 flex items-center gap-1 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200">
-                        <Clock className="w-3.5 h-3.5" /> Purges in {getRemainingHours(selectedHistoryTrip.expiresAt)}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3 text-xs pt-1">
-                      <div>
-                        <span className="text-[10px] font-extrabold uppercase text-slate-400 block font-display">From</span>
-                        <span className="font-extrabold text-slate-900 block">{selectedHistoryTrip.startingLocation}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] font-extrabold uppercase text-slate-400 block font-display">To</span>
-                        <span className="font-extrabold text-slate-900 block">{selectedHistoryTrip.destination}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3 text-xs">
-                    <div className="p-3 bg-white border border-slate-200 rounded-2xl">
-                      <span className="text-[10px] font-extrabold uppercase text-slate-400 block font-display">Vehicle Info</span>
-                      <span className="font-black text-slate-900 font-display">{selectedHistoryTrip.vehicleType}</span>
-                      {selectedHistoryTrip.numberPlate && (
-                        <p className="text-slate-600 font-mono mt-0.5">{selectedHistoryTrip.numberPlate}</p>
-                      )}
-                    </div>
-
-                    <div className="p-3 bg-white border border-slate-200 rounded-2xl">
-                      <span className="text-[10px] font-extrabold uppercase text-slate-400 block font-display">Est Duration</span>
-                      <span className="font-black text-slate-900 font-display">{selectedHistoryTrip.estimatedTimeMinutes} Mins</span>
-                    </div>
-                  </div>
-
-                  {selectedHistoryTrip.driverDescription && (
-                    <div className="p-3 bg-white border border-slate-200 rounded-2xl text-xs space-y-1">
-                      <span className="text-[10px] font-extrabold uppercase text-slate-400 block font-display">Driver / Journey Notes</span>
-                      <p className="text-slate-700 font-medium">{selectedHistoryTrip.driverDescription}</p>
-                    </div>
-                  )}
-
-                  {selectedHistoryTrip.photoUrl && (
-                    <div className="p-3 bg-white border border-slate-200 rounded-2xl space-y-2">
-                      <span className="text-[10px] font-extrabold uppercase text-slate-400 block font-display flex items-center gap-1">
-                        <Camera className="w-3.5 h-3.5 text-rose-600" /> Uploaded Check-in Photo
-                      </span>
-                      <img
-                        src={selectedHistoryTrip.photoUrl}
-                        alt="Journey checkin"
-                        className="w-full h-48 object-cover rounded-xl border border-slate-200"
-                      />
-                    </div>
-                  )}
-                </div>
-              ) : safeJourneys.length === 0 ? (
-                <div className="py-12 text-center space-y-3">
-                  <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
-                    <Info className="w-6 h-6" />
-                  </div>
-                  <p className="text-xs font-semibold text-slate-600">No safe completed journeys available.</p>
-                  <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
-                    Safe completed journeys remain in the database for 48 hours before auto-deleting for privacy.
-                  </p>
-                </div>
-              ) : (
-                /* List of Safe Journeys */
-                <div className="space-y-3">
-                  {safeJourneys.map((tr) => (
-                    <div
-                      key={tr._id}
-                      onClick={() => setSelectedHistoryTrip(tr)}
-                      className="p-3.5 sm:p-4 bg-slate-50 hover:bg-rose-50/40 border border-slate-200/90 rounded-2xl transition-all cursor-pointer flex items-center justify-between group gap-3"
-                    >
-                      <div className="space-y-1.5 min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-md text-[10px] font-black font-display uppercase shrink-0">
-                            SAFE
-                          </span>
-                          <span className="text-xs font-extrabold text-slate-900 font-display truncate">
-                            {tr.vehicleType} {tr.numberPlate ? `(${tr.numberPlate})` : ''}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 min-w-0">
-                          <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                          <span className="truncate flex-1 min-w-0">{tr.startingLocation}</span>
-                          <span className="text-slate-400 shrink-0">➔</span>
-                          <span className="truncate flex-1 min-w-0">{tr.destination}</span>
-                        </div>
-
-                        <div className="flex items-center gap-2.5 text-[11px] text-slate-400 font-medium flex-wrap">
-                          <span>Completed: {new Date(tr.completedAt || tr.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                          <span>•</span>
-                          <span className="text-amber-700 font-bold">Expires in {getRemainingHours(tr.expiresAt)}</span>
-                        </div>
-                      </div>
-
-                      <div className="w-8 h-8 rounded-full bg-white text-slate-400 group-hover:text-rose-600 flex items-center justify-center shadow-xs border border-slate-200 transition-all shrink-0">
-                        <ChevronRight className="w-4 h-4" />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Footer */}
-            <div className="pt-3 border-t border-slate-100 text-right">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setShowHistoryModal(false);
-                  setSelectedHistoryTrip(null);
-                }}
-                className="text-xs font-bold px-4 py-2"
-              >
-                Close Window
-              </Button>
-            </div>
-          </Card>
-        </div>,
-        document.body
-      )}
+      <Modal isOpen={dialog === 'pin'} onClose={() => setDialog(null)} title="First, your PIN">
+        <MakePin intro="You type it to finish a ride or turn an alarm off. You make it only once." action="Save and start ride" onMade={() => start(true)} />
+      </Modal>
+      <RideHistory isOpen={dialog === 'history'} onClose={() => setDialog(null)} />
     </div>
   );
 };

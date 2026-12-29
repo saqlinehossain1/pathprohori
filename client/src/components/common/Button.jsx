@@ -1,54 +1,65 @@
-import React from 'react';
+import React, { forwardRef } from 'react';
+import { Loader2 } from 'lucide-react';
+import { cn } from '../../utils/cn';
 
-export const Button = ({
-  children,
-  variant = 'primary',
-  size = 'md',
-  loading = false,
-  className = '',
-  disabled = false,
-  ...props
-}) => {
-  const baseStyles =
-    'inline-flex items-center justify-center font-semibold rounded-lg transition-all duration-150 active:scale-[0.98] focus:outline-hidden disabled:opacity-50 disabled:pointer-events-none cursor-pointer select-none text-sm';
+const FILLED = 'sheen bg-primary text-primary-on !shadow-raise hover:bg-primary/90';
+const SOFT = 'border border-line bg-surface text-ink !shadow-raise hover:bg-tint';
 
-  const sizeStyles = {
-    sm: 'px-2.5 py-1.5 text-xs gap-1.5',
-    md: 'px-3.5 py-2 text-sm gap-2',
-    lg: 'px-5 py-2.5 text-base gap-2.5',
-  };
+const VARIANTS = {
+  primary: FILLED,
+  secondary: SOFT,
+  // Deleting or removing something. Filled red is only for SOS and Call 999.
+  danger: 'border-[1.5px] border-danger bg-surface text-danger hover:bg-danger/10',
+  sos: 'sheen bg-sos text-sos-on !shadow-raise hover:bg-sos/90',
+  ghost: 'text-primary hover:bg-tint',
+  // Older names
+  brand: FILLED,
+  success: FILLED,
+  outline: SOFT,
+};
 
-  const variantStyles = {
-    brand:
-      'bg-rose-600 hover:bg-rose-700 text-white shadow-xs border border-rose-600 hover:shadow-sm focus:ring-2 focus:ring-rose-500/30',
-    primary:
-      'bg-slate-900 hover:bg-slate-800 text-white shadow-xs border border-slate-900 hover:shadow-sm focus:ring-2 focus:ring-slate-500/30',
-    secondary:
-      'bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 shadow-2xs hover:border-slate-400 focus:ring-2 focus:ring-slate-200',
-    outline:
-      'bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 shadow-2xs hover:border-slate-400 focus:ring-2 focus:ring-slate-200',
-    danger:
-      'bg-red-600 hover:bg-red-700 text-white shadow-xs border border-red-600 hover:shadow-sm focus:ring-2 focus:ring-red-500/30',
-    success:
-      'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs border border-emerald-600 hover:shadow-sm focus:ring-2 focus:ring-emerald-500/30',
-    ghost:
-      'text-slate-700 hover:text-slate-900 hover:bg-slate-100 border border-transparent hover:border-slate-200 focus:ring-2 focus:ring-slate-200',
-  };
+const SIZES = {
+  sm: 'min-h-touch px-4 text-small',
+  md: 'min-h-control px-5 text-body',
+  lg: 'min-h-urgent px-6 text-lead',
+};
 
+export const Button = forwardRef(function Button(
+  { children, variant = 'primary', size = 'md', loading = false, loadingText, className = '', disabled = false, ...props },
+  ref
+) {
   return (
     <button
-      className={`${baseStyles} ${sizeStyles[size]} ${variantStyles[variant] || variantStyles.primary} ${className}`}
-      disabled={disabled || loading}
-      {...props}
-    >
-      {loading && (
-        <span className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin mr-1.5" />
+      ref={ref}
+      className={cn(
+        'relative inline-flex cursor-pointer items-center justify-center rounded-control font-semibold',
+        'transition-[background-color,transform] duration-quick ease-settle enabled:active:scale-[0.96]',
+        'disabled:pointer-events-none',
+        !loading && 'disabled:opacity-50',
+        SIZES[size] || SIZES.md,
+        // Older pages still pass their own shadow, so ours is marked important.
+        'shadow-none',
+        VARIANTS[variant] || VARIANTS.primary,
+        className
       )}
-      <span className="inline-flex items-center justify-center gap-2">
-        {children}
+      {...props}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+    >
+      {/* Both labels share one grid cell, so the button is as wide as the longer one and never jumps. */}
+      <span className="grid place-items-center">
+        <span className={cn('col-start-1 row-start-1 inline-flex items-center justify-center gap-2', loading && 'invisible')}>
+          {children}
+        </span>
+        {(loading || loadingText) && (
+          <span className={cn('col-start-1 row-start-1 inline-flex items-center justify-center gap-2', !loading && 'invisible')}>
+            <Loader2 className={cn('h-5 w-5', loading && 'animate-spin')} aria-hidden="true" />
+            {loadingText || <span className="sr-only">Loading</span>}
+          </span>
+        )}
       </span>
     </button>
   );
-};
+});
 
 export default Button;

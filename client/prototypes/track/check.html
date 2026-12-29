@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><body><pre id="o">running</pre><script>
+// Preview only: one sample in every situation at one phone size (?z=360x640&v=a, or v=real for the page of the app); lists what is wrong.
+const wait=(ms)=>new Promise(r=>setTimeout(r,ms)),out=[],q=new URLSearchParams(location.search),v=q.get('v'),[w,h]=q.get('z').split('x');
+const name=(b)=>(b.ariaLabel||b.textContent).trim();
+const open=async(s)=>{const f=document.createElement('iframe');f.style=`width:${w}px;height:${h}px;border:0`;f.src=v==='real'?`../app/app.html?p=/track/x&s=shared-${s}`:`track.html?v=${v}&s=${s}`;document.body.append(f);await new Promise(r=>f.onload=r);for(let i=0;i<60&&(!f.contentDocument.querySelector('main')||(s!=='loading'&&f.contentDocument.querySelector('[aria-label="Loading their ride"]')));i++)await wait(100);await wait(600);return f};
+const seen=(f,b)=>{const r=b.getBoundingClientRect(),e=f.contentDocument.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!e&&b.contains(e)&&r.bottom<=+h};
+const look=(f,s)=>{const d=f.contentDocument;if(!d.querySelector('main'))return out.push(s+': did not start');if(d.documentElement.scrollWidth>+w)out.push(s+': wider than screen');
+ if(!d.querySelector('h1,h2')&&!['loading','failed'].includes(s))out.push(s+': no heading');
+ for(const e of d.querySelectorAll('button,a')){const r=e.getBoundingClientRect();if(!r.width||/OpenStreetMap/.test(e.textContent))continue;if(r.width<43.5||r.height<43.5)out.push(s+': small target '+name(e)+' '+Math.round(r.width)+'x'+Math.round(r.height));if(r.right>+w+1||r.x<-1)out.push(s+': past the edge '+name(e))}
+ for(const e of d.querySelectorAll('main p,main span,main h1,main h2,main dd')){if(!e.children.length&&e.offsetWidth&&e.scrollWidth>e.clientWidth+1&&f.contentWindow.getComputedStyle(e).display!=='inline'&&!e.classList.contains('truncate')&&!e.classList.contains('sr-only'))out.push(s+': cut text '+e.textContent.slice(0,30))}
+ if(/duress|forced|fake|silent/i.test(d.body.innerText))out.push(s+': mentions duress');
+ const calls=[...d.querySelectorAll('main a[href^=tel]')],police=calls.find(a=>/999/.test(a.href));if(!['arrived','loading'].includes(s)&&!police)out.push(s+': no 999');
+ if(['oldalarm','batteryalarm','nophone','clock','live','unsafe','alarm','stale','battery','nowhere','over','long'].includes(s)){for(const a of calls)if(!seen(f,a))out.push(s+': not in view at once: '+name(a)+' bottom '+Math.round(a.getBoundingClientRect().bottom));if(/alarm$/.test(s)&&s!=='batteryalarm'&&calls[0]!==police)out.push('alarm: 999 is not first')}};
+(async()=>{let n=0;for(const s of [...(v==='real'?['closed','oldalarm','batteryalarm','nophone','clock']:[]),'live','unsafe','alarm','stale','battery','nowhere','over','long','arrived','expired','wrong','failed','loading']){const f=await open(s);n++;look(f,s);
+ const t=[...f.contentDocument.querySelectorAll('main button[aria-expanded]')][0];if(t){t.click();await wait(500);look({contentDocument:f.contentDocument,contentWindow:f.contentWindow},s+' tapped')}f.remove()}
+o.textContent=v+' '+n+' screens at '+w+'x'+h+'\n'+[...new Set(out)].join('\n')})().catch(e=>o.textContent='STOPPED '+e.message)
+</script>

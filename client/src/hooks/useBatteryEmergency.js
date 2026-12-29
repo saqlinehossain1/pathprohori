@@ -7,7 +7,7 @@ const SAFE_RESET_THRESHOLD = 0.15; // 15%
 
 // Dead-Battery Final Emergency Blast. Deliberately does NOT run its own
 // navigator.geolocation.watchPosition() - it reads the same live GPS fix that
-// OngoingJourneyMap's existing watcher already maintains (via currentPosRef), so there
+// RideTrackingContext's existing watcher already maintains (via currentPosRef), so there
 // is only ever one geolocation watcher active during a trip.
 export const useBatteryEmergency = (trip, currentPosRef, user) => {
   const hasFiredLowBatteryAlertRef = useRef(false);

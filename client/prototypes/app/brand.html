@@ -1,0 +1,3 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;padding:20px;display:flex;gap:20px;background:#cfd8ea;width:max-content"><script>
+const w=+(new URLSearchParams(location.search).get('w')||390);for(const p of ['p=/login&s=signin','p=/register&s=signin','p=/','p=/profile','p=/track/x&s=shared-live']){const f=document.createElement('iframe');f.src='app.html?'+p;f.style=`width:${w}px;height:760px;border:0`;f.onload=()=>p==='p=/profile'&&setTimeout(()=>f.contentDocument.querySelectorAll('main,main *').forEach(e=>e.scrollTop=9999),2500);document.body.append(f)}
+</script>

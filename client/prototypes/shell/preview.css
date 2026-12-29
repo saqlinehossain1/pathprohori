@@ -1,0 +1,6 @@
+@import '../../src/index.css';
+@config './tailwind.config.js';
+
+.quiet-tiles {
+  filter: var(--map-tiles);
+}

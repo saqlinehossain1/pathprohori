@@ -1,0 +1,289 @@
+<!doctype html><meta charset="utf-8"><body><pre id="o">running</pre><script>
+// Preview only: opens the Ride page in every situation at one phone size (?z=390x844) and lists what does not fit or work.
+const wait=(ms)=>new Promise(r=>setTimeout(r,ms)),out=[],q=new URLSearchParams(location.search),[w,h]=q.get('z').split('x');
+const until=async(test,ms=5000)=>{for(let i=0;i<ms/50;i++){const v=test();if(v)return v;await wait(50)}return null};
+const open=async(s,p)=>{const f=document.createElement('iframe');f.style=`width:${w}px;height:${h}px;border:0`;f.src=`app.html?offline&s=${s}&p=${p}&theme=${q.get('theme')||'light'}`;document.body.append(f);await new Promise(r=>f.onload=r);f.contentWindow.addEventListener('error',e=>out.push(s+': error '+e.message));await until(()=>f.contentDocument.querySelector('nav')&&f.contentDocument.querySelector('main button'));await wait(900);return f};
+const all=(f)=>[...f.contentDocument.querySelectorAll('button,a,label')];
+const layerOf=(f)=>[...f.contentDocument.querySelectorAll('[role=alertdialog],[role=dialog]')].pop();
+const by=(f,t)=>{const layer=layerOf(f);return all(f).filter(b=>!layer||layer.contains(b)).find(b=>(b.getAttribute('aria-label')||b.textContent).trim().includes(t)&&b.getBoundingClientRect().width)};
+const seen=(f,b)=>{const r=b.getBoundingClientRect(),e=f.contentDocument.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!e&&b.contains(e)};
+const text=(f)=>f.contentDocument.body.innerText;
+const type=(f,el,v)=>{Object.getOwnPropertyDescriptor(f.contentWindow.HTMLInputElement.prototype,'value').set.call(el,v);el.dispatchEvent(new f.contentWindow.Event('input',{bubbles:true}))};
+const look=(f,id)=>{const d=f.contentDocument;
+ if(d.documentElement.scrollWidth>+w)out.push(id+': page wider than screen');
+ const sos=all(f).find(b=>/SOS/.test(b.textContent)&&b.closest('nav,div')&&b.className.includes('h-16'));
+ if(!sos&&(/operator/.test(id)||/unsafe/.test(id)&&by(f,"I'm safe")));/* people who answer alarms have no SOS button */else if(!sos)out.push(id+': no SOS; page says '+text(f).slice(0,60).replace(/\s+/g,' '));else if(!d.querySelector('[aria-modal=true]')&&!seen(f,sos))out.push(id+': SOS covered');
+ for(const b of all(f)){const r=b.getBoundingClientRect();if(r.width>1&&(r.width<43.5||r.height<43.5)&&b.tagName!=='LABEL'&&!b.closest('.leaflet-container')&&!/OpenStreetMap/.test(b.textContent))out.push(id+': small target '+(b.ariaLabel||b.textContent).slice(0,24)+' '+Math.round(r.width)+'x'+Math.round(r.height))}
+ for(const e of d.querySelectorAll('button span,button,h1,h2,p,dd')){const r=e.getBoundingClientRect();if(r.width>1&&r.right>+w+1&&!e.closest('[role=group],.leaflet-container'))out.push(id+': past the edge '+e.textContent.slice(0,24))}
+ for(const e of d.querySelectorAll('body *')){if(e.childNodes.length&&[...e.childNodes].some(n=>n.nodeType===3&&n.data.trim())&&parseFloat(getComputedStyle(e).fontSize)<12&&e.getBoundingClientRect().width>1)out.push(id+': tiny text '+e.textContent.slice(0,20))}};
+const step=(id,ok)=>out.push((ok?'ok   ':'FAIL ')+id);
+(async()=>{
+ const HALF={1:['idle','new','off','fail','ride','late','lost'],5:['battery','bare','long','unsafe','check','route','sos']}[q.get('part')];
+ if(HALF){
+  for(const s of HALF){const f=await open(s,'/log-journey');look(f,s);
+   for(const t of ["I've arrived","Panic","I'm OK","Call 999"]){const b=by(f,t);if(b&&(!/check|route/.test(s)||t==="I'm OK")&&!seen(f,b))out.push(s+': not in view '+t)}f.remove()}
+  for(const s of q.get('part')==='1'?['idle']:['ride','unsafe']){const f=await open(s,'/');look(f,'home '+s);f.remove()}
+ }
+ let f;const field=()=>f.contentDocument.querySelector('input[aria-label="Search a place"]');
+ if(q.get('part')==='2'){
+  f=await open('idle','/log-journey');by(f,'To').click();await wait(200);look(f,'search');
+  type(f,field(),'zzz');step('no result',await until(()=>/No place found/.test(text(f))));
+  type(f,field(),'Shahbagh');const hit=await until(()=>by(f,'Ward 21'));step('search result',hit);hit?.click();
+  const go=await until(()=>by(f,'Start ride'));step('start in view',go&&seen(f,go));look(f,'ready');
+  by(f,'Rickshaw').click();by(f,'5 minutes more').click();by(f,'Plate and photo').click();await wait(200);look(f,'details open');
+  step('35 min',/35 min/.test(text(f)));go?.click();
+  const there=await until(()=>by(f,"I've arrived"));step('ride started',there);
+  there?.click();const pin=await until(()=>f.contentDocument.querySelector('[role=dialog] input'));look(f,'pin');
+  type(f,pin,'9999');by(f,'Confirm').click();step('wrong PIN told',await until(()=>/Wrong PIN/.test(text(f))));
+  type(f,pin,'1234');await wait(50);by(f,'Confirm').click();step('done',await until(()=>/You've arrived/.test(text(f))));look(f,'done');f.remove();
+  f=await open('idle','/log-journey');by(f,'To').click();await wait(200);by(f,'Pick on the map').click();await wait(1500);look(f,'map');
+  const use=by(f,'Go to this place');step('map confirm in view',use&&seen(f,use));use?.click();step('map place used',await until(()=>by(f,'Start ride')));
+  f.remove()}
+ if(q.get('part')==='3'){
+  f=await open('idle','/log-journey');by(f,'Past rides').click();await until(()=>by(f,'Motijheel'));await wait(400);look(f,'history');
+  const ride=[...f.contentDocument.querySelectorAll('[role=dialog] li button')][0];step('history list',ride);ride?.click();step('history detail',await until(()=>/Number plate/.test(text(f))));f.remove();
+  f=await open('fail','/log-journey');by(f,'Past rides').click();step('history failure',await until(()=>/Could not load past rides/.test(text(f))));f.remove();
+  f=await open('fail','/log-journey');by(f,'To').click();await wait(200);type(f,field(),'Shahbagh');step('search failure',await until(()=>/Search did not work/.test(text(f))));
+  (await until(()=>by(f,'Use “')))?.click();(await until(()=>by(f,'Start ride')))?.click();step('start failure told, form kept',await until(()=>f.contentDocument.querySelector('main [role=alert]')&&by(f,'Start ride')));look(f,'start failed');f.remove();
+  }
+ if(q.get('part')==='4'){
+  f=await open('ride','/log-journey');by(f,'Arrival alarm').click();step('alarm on',await until(()=>/countdown starts in/.test(text(f))));await wait(1600);by(f,'Arrival alarm').click();step('alarm paused',await until(()=>/Paused at/.test(text(f))));f.remove();
+  f=await open('check','/log-journey');by(f,"I'm OK").click();step('check answered',await until(()=>!/Are you OK/.test(text(f))));f.remove();
+  f=await open('route','/log-journey');by(f,"I'm OK").click();step('check failure told',await until(()=>/answer was not sent/.test(text(f))));look(f,'check failed');f.remove();
+ }
+ if(q.get('part')==='6'){
+  const sent=()=>f.contentWindow.previewRequests.join('|');
+  f=await open('ride','/');by(f,'Panic').click();step('panic counts from 10',await until(()=>/Alarm goes out in/.test(text(f))));
+  await wait(700);by(f,'Cancel').click();await wait(400);step('panic cancelled, nothing sent',!/panic/.test(sent()));
+  by(f,'Panic').click();step('panic sent after 10 s',await until(()=>/trigger-panic/.test(sent()),14000));step('panic asks for PIN',await until(()=>/PIN/.test(text(f))));f.remove();
+  f=await open('idle','/');by(f,'SOS: I feel').click();await wait(100);by(f,'Cancel SOS').click();await wait(200);step('double tap does not cancel',by(f,'Cancel SOS'));
+  await wait(1200);by(f,'Cancel SOS').click();await wait(200);step('later tap cancels',by(f,'SOS: I feel'));
+  by(f,'SOS: I feel').click();step('SOS marks unsafe',await until(()=>/You are marked unsafe/.test(text(f)),14000));
+  step('SOS sends no alarm',/safety-status/.test(sent())&&!/panic|emergency.trigger/.test(sent()));f.remove();
+  f=await open('fail','/');by(f,'SOS: I feel').click();step('SOS failure told',await until(()=>/guardians do not know yet/.test(text(f)),20000));f.remove();
+ }
+ const inView=(id,...names)=>{for(const n of names){const b=n==='PIN'?f.contentDocument.querySelector('[role=alertdialog] input'):by(f,n);if(!b)out.push('FAIL '+id+': no '+n);else if(!seen(f,b))out.push(id+': not in view '+n)}const d=f.contentDocument.querySelector('[role=alertdialog]');if(d&&d.scrollWidth>d.clientWidth+1)out.push(id+': wider than screen');for(const e of d?.querySelectorAll('*')||[]){const r=e.getBoundingClientRect();if(r.width>1&&r.right>+w+1&&!e.closest('.leaflet-container'))out.push(id+': past the edge '+e.textContent.slice(0,20));if([...e.childNodes].some(n=>n.nodeType===3&&n.data.trim())&&parseFloat(getComputedStyle(e).fontSize)<14&&!/OpenStreetMap/.test(e.textContent)&&!e.closest('.leaflet-container'))out.push(id+': small text '+e.textContent.slice(0,20))}};
+ const panic=async(s)=>{f=await open(s,'/');by(f,'Panic').click();await until(()=>/Alarm goes out in/.test(text(f)));await wait(100);by(f,'Send now').click();await wait(100);if(!/Alarm goes out in/.test(text(f)))out.push('FAIL early tap counted');inView(s+' countdown','Send now','Cancel');await wait(700);by(f,'Send now').click()};
+ const pinIn=()=>f.contentDocument.querySelector('[role=alertdialog] input');
+ if(q.get('part')==='7'){
+  await panic('ride');step('sent',await until(()=>/Alarm sent/.test(text(f))&&/Sent to 2/.test(text(f))));inView('sent','Call 999','PIN');
+  type(f,pinIn(),'9999');step('wrong PIN told, alarm stays',await until(()=>/Wrong PIN. The alarm is still on/.test(text(f))));
+  const t0=Date.now();type(f,pinIn(),'1234');step('right PIN turns it off',await until(()=>!pinIn()&&/Alarm is off/.test(text(f))));step('not before 1.2 s',Date.now()-t0>1100);f.remove();
+  await panic('late');step('partly sent',await until(()=>/partly sent/.test(text(f))&&/Not sent/.test(text(f))));inView('partly','Call 999','PIN');f.remove();
+  await panic('battery');step('nobody reached',await until(()=>/No guardian was reached/.test(text(f))));inView('nobody','Call Ma','Call 999','PIN');f.remove();
+ }
+ if(q.get('part')==='8'){
+  await panic('long');step('no guardians',await until(()=>/You have no guardians/.test(text(f))));inView('no guardians','Call 999','PIN');f.remove();
+  await panic('cut');step('failure told',await until(()=>/may not have been sent/.test(text(f)),30000));inView('failed','Try again','Call 999','PIN');by(f,'Try again').click();step('sending again',await until(()=>/Sending your alarm/.test(text(f))));f.remove();
+  f=await open('sos','/');step('alarm on after reload',/Your alarm is on/.test(text(f)));inView('reload','Call 999','PIN');f.remove();
+ }
+ if(q.get('part')==='9'){
+  const ready=()=>until(()=>/needs help|may be in danger/.test(text(f)));
+  for(const s of ['guard','guardold','guardno','guardforced','guardlong']){f=await open(s,'/');step(s,await ready());await wait(400);const c=s==='guardforced';inView(s,'Call 999','Photos and sound','Make smaller',...(s==='guardno'?[]:['Open map']),...(c?[]:['Call '+(s==='guardlong'?'Md.':'Rumana')]));if(c)step('no call to a forced phone',!by(f,'Call Rumana'));if(s==='guardold')step('old place is not live',/Last seen here 14 min ago/.test(text(f)));
+   if(s==='guard'){by(f,'Photos and sound').click();step('photos open',await until(()=>by(f,'Open photo 1')));by(f,'Close').click();await wait(200);by(f,'Make smaller').click();await wait(200);const strip=by(f,'needs help');step('small line stays',strip&&seen(f,strip));strip?.click();step('opens again',await until(()=>by(f,'Make smaller')))}f.remove()}
+  f=await open('guardover','/');step('over told',await until(()=>/the alarm is over/.test(text(f))));by(f,'Close').click();await wait(200);step('over closes',!f.contentDocument.querySelector('[role=alertdialog]'));f.remove();
+ }
+ if(q.get('part')==='10'){
+  f=await open('guardvoice','/');step('alarm without a ride fills the screen',await until(()=>/needs help/.test(text(f))&&/Location not known/.test(text(f))));inView('guardvoice','Call Rumana','Call 999','Photos and sound');
+  by(f,'Make smaller').click();await wait(200);f.contentWindow.previewSendAgain();await wait(300);step('sent again: stays small',!f.contentDocument.querySelector('[role=alertdialog]'));
+  by(f,'needs help').click();step('and has the new place',await until(()=>by(f,'Open map')));f.contentWindow.previewEnd();step('ends',await until(()=>/the alarm is over/.test(text(f))));f.remove();
+  await panic('lost');const t0=performance.now();step('phone never gives a location: alarm still goes',await until(()=>/trigger-panic/.test(f.contentWindow.previewRequests.join()),15000));out.push('     after '+((performance.now()-t0)/1000).toFixed(1)+' s');f.remove();
+ }
+  const P='/live-danger-feed',has=(re,ms)=>until(()=>re.test(text(f)),ms),req=()=>f.contentWindow.previewRequests;
+ const press=async(n)=>{const b=await until(()=>by(f,n),3000);if(!b)out.push('FAIL no button '+n);else b.click();await wait(150)};
+ const typeIn=(label,v)=>{const d=f.contentDocument,l=[...d.querySelectorAll('[role=dialog] label')].find(x=>x.textContent.startsWith(label)),el=d.getElementById(l.htmlFor);Object.getOwnPropertyDescriptor(f.contentWindow[el.tagName==='TEXTAREA'?'HTMLTextAreaElement':'HTMLInputElement'].prototype,'value').set.call(el,v);el.dispatchEvent(new f.contentWindow.Event('input',{bubbles:true}))};
+ if(q.get('part')==='11'){
+  for(const s of ['idle','new','off','lost','nofeed','long','operator']){f=await open(s,P);await until(()=>!/Looking for dangers/.test(text(f)));await wait(200);look(f,'dangers '+s);
+   const b=by(f,'Report a danger');if(!b||!seen(f,b))out.push('FAIL '+s+': report not in view');
+   const say={new:/Nothing reported yet/,off:/Location is off, so the newest/,lost:/dangers reported/,nofeed:/Could not load dangers/}[s];if(say)step(s+' told',say.test(text(f)));
+   if(s==='off'||s==='lost')step(s+': no made-up distance',!/\d (m|km)\b/.test(f.contentDocument.querySelector('main ul').innerText)&&!by(f,'Within 5 km'));
+   if(s==='idle'){step('nearest first with marks',/Street lights out[\s\S]*Snatching[\s\S]*Road blocked[\s\S]*1 km[\s\S]*Men stopping[\s\S]*5 km[\s\S]*Pothole/.test(text(f)));step('no edit on others',!by(f,'Edit'))}
+   if(s==='long'){await press('রাত');look(f,'long open');await press('Show 30 more');step('more rows',f.contentDocument.querySelectorAll('main h2').length>=60)}
+   if(s==='operator'){await press('Street lights');step('operator tools',by(f,'Edit')&&by(f,'Delete')&&by(f,'Save as PDF')&&by(f,'PDF for police'));await press('PDF for police');step('police PDF opens',await has(/Report for police/i))}f.remove()}
+ }
+ if(q.get('part')==='12'){
+  f=await open('idle',P);await press('Street lights');look(f,'open');await press('Yes');step('vote at once',by(f,'Yes').ariaPressed==='true'&&/Yes\s*5/.test(by(f,'Yes').textContent));await wait(400);await press('No');step('other answer moves',/Yes4/.test(by(f,'Yes').textContent)&&by(f,'No').ariaPressed==='true');
+  by(f,'Yes').click();by(f,'Yes').click();await wait(400);step('quick double tap votes once',req().filter(x=>/vote/.test(x)).length===2);await wait(500);
+  await press('See it on the map');step('map opens on it',await until(()=>[...f.contentDocument.querySelectorAll('.leaflet-marker-icon')].some(m=>m.offsetWidth===56&&/Street/.test(m.title))));await wait(300);look(f,'map');await press('Hide the map');
+  await press('Mine');step('mine filter',f.contentDocument.querySelectorAll('main h2').length===1);await press('Search dangers');type(f,f.contentDocument.querySelector('input[aria-label="Search dangers"]'),'zzz');await wait(150);step('filter hides all told',/Nothing under/.test(text(f))&&/hidden/.test(text(f)));look(f,'none');await press('Show all');step('show all',f.contentDocument.querySelectorAll('main h2').length===6&&by(f,'Mine'));
+  await press('Flooded road');await press('Edit');step('edit opens',by(f,'Save changes'));look(f,'edit');typeIn('What is it?','Deep water');await press('Take care');await press('Back');step('asks before losing changes',await has(/Leave without saving/));await press('Keep editing');await press('Save changes');step('edited',await until(()=>/Deep water/.test(text(f))&&!layerOf(f)));
+  await press('Delete');await wait(100);await press('Delete report');step('deleted',await until(()=>!/Deep water/.test(f.contentDocument.querySelector('main ul').innerText)));f.remove();
+ }
+ if(q.get('part')==='13'){
+  f=await open('idle',P);await press('Report a danger');look(f,'kinds');await press('Broken road');look(f,'details');const go=by(f,'Send report');step('send in view',go&&seen(f,go));
+  await press('Photo and more');look(f,'more');await press('Where');await wait(1300);look(f,'place');await press('Use this place');step('picked place shown',!/Here,/.test(text(f)));await press('Back');await press('Something else');await press('Send report');step('empty title told',/Write what it is/.test(text(f))&&!req().includes('post /incidents'));
+  typeIn('What is it?','Open manhole');await wait(50);const b=by(f,'Send report');b.click();b.click();step('sent',await has(/Report sent/));step('sent once',req().filter(x=>x==='post /incidents').length===1);await wait(300);const sent=f.contentWindow.previewReport;step('right fields',sent.severity==='Med Severity'&&Math.abs(sent.latitude-23.758)<.01&&sent.durationHours===24&&!!sent.locationName);step('in the list and Mine',/Open manhole/.test(text(f)));look(f,'sent');f.remove();
+  f=await open('off',P);await press('Report a danger');await press('Robbery');await press('Choose the place');step('no location: asks for the place',await until(()=>by(f,'Use this place')));f.remove();
+  f=await open('fail',P);await press('Street lights');await press('Yes');step('failed vote told',await has(/Your answer was not saved/));step('and taken back',by(f,'Yes').ariaPressed==='false'&&/Yes4/.test(by(f,'Yes').textContent));
+  await press('Report a danger');await press('Robbery');await press('Send report');step('failed report told, form kept',await until(()=>/Your report was not sent/.test(text(f))&&by(f,'Send report')));look(f,'report failed');f.remove();
+ }
+  const C='/incident/i4',box=()=>f.contentDocument.querySelector('[data-foot] textarea'),put=async(v)=>{const el=box();Object.getOwnPropertyDescriptor(f.contentWindow.HTMLTextAreaElement.prototype,'value').set.call(el,v);el.dispatchEvent(new f.contentWindow.Event('input',{bubbles:true}));await wait(80)};
+ if(q.get('part')==='14'){
+  for(const [s,p,say] of [['idle',C,/Sadia Rahman/],['idle','/incident/i3',/No comments yet/],['long',C,/Show 13 more/],['off',C,/Serious/],['nofeed',C,/Could not load this report/],['idle','/incident/gone',/This report is gone/],['operator',C,/Edit report/]]){f=await open(s,p);step(s+' '+p,await has(say));await wait(200);look(f,'comments '+s+p);if(box()&&!seen(f,box()))out.push('FAIL '+s+' box not in view');if(s==='off')step('no made-up distance',!/\d (m|km)\b/.test(f.contentDocument.querySelector('.surface-deep').innerText));if(s==='idle'&&p===C)step('no tools on others',!by(f,'Edit report')&&!by(f,"Edit Sadia Rahman's comment"));if(s==='long'){await press('Show all 9 replies');step('all replies',/Reply 0/.test(text(f)))}f.remove()}
+  f=await open('idle',P);await press('Men stopping');[...f.contentDocument.querySelectorAll('main a')].find(a=>/comment/.test(a.textContent)).click();step('opens from the feed',await until(()=>by(f,'Reply')));await wait(500);step('at the comments',seen(f,[...f.contentDocument.querySelectorAll('main h2')].find(x=>/Comments/.test(x.textContent))));look(f,'from feed');await press('Back');step('back to the feed',await until(()=>by(f,'Report a danger')));f.remove();
+ }
+ if(q.get('part')==='15'){
+  f=await open('idle',C);await until(box);await put('half a thought');await press('Reply');step('answered comment in view',seen(f,[...f.contentDocument.querySelectorAll('main li p')].find(x=>/again at nine/.test(x.textContent))));step('reply told',/Replying to/.test(text(f))&&box().value==='');look(f,'reply');await put('Stay safe');by(f,'Send reply').click();by(f,'Send reply')?.click();step('reply shown',await has(/Stay safe/));await wait(400);step('sent once',req().filter(x=>/reply$/.test(x)).length===1);step('draft kept',box().value==='half a thought');
+  await press('Send comment');step('comment shown',await until(()=>/half a thought/.test(text(f))&&box().value===''));step('new one in view',seen(f,[...f.contentDocument.querySelectorAll('main li p')].find(x=>x.textContent==='half a thought')));
+  await press('Edit your comment');const was=box().value;await put('changed words');await press('Save');step('edited',was&&await has(/changed words/));await press('Edit your reply');await put('reply changed');await press('Save');step('reply edited',await has(/reply changed/));
+  await press('Helpful, 3');await wait(300);step('helpful',by(f,'Helpful, 4')?.ariaPressed==='true');await press('Yes');await wait(300);step('still there vote',/Yes\s*12/.test(by(f,'Yes').textContent));
+  await press('Delete your reply');await press('Delete reply');step('reply deleted',await has(/Reply deleted/));await press('Delete your comment');await press('Delete comment');step('comment deleted',await has(/Comment deleted/));f.remove();
+  f=await open('fail',C);await until(box);await put('keep me');await press('Send comment');step('failure told, text kept',await until(()=>/Not sent\./.test(text(f))&&box().value==='keep me'));look(f,'failed');await press('Helpful, 3');step('vote taken back',await until(()=>/Your answer was not saved/.test(text(f))&&by(f,'Helpful, 3')?.ariaPressed==='false'));f.remove();
+  f=await open('idle','/incident/i5');await press('Edit report');step('edit form',by(f,'Save changes'));look(f,'edit');await press('Save changes');step('saved',await has(/Report saved/));await press('Delete report');await wait(150);const all=[...f.contentDocument.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Delete report');all.pop().click();step('deleted, back to feed',await until(()=>by(f,'Report a danger')));f.remove();
+ }
+ const A='/notifications',card=()=>f.contentDocument.querySelector('main section').innerText,links=()=>[...f.contentDocument.querySelectorAll('main section a')].map(a=>a.getAttribute('href')).join(' ');
+ if(/^1[68]$/.test(q.get('part'))){
+  for(const [s,say] of [['alerts',/Rumana Akter\s*needs help/],['forced',/may be in danger/],['many',/needs help/],['calm',/No active alerts/],['idle',/No alerts yet/],['noalerts',/Alerts did not load/],['operator',/Rumana Akter\s*needs help/]].filter((x,i)=>(i<3)===(q.get('part')==='16'))){f=await open(s,A);step(s,await has(say));await wait(700);look(f,'alerts '+s);step(s+' no safe claim',!/\bsafe\b/i.test(text(f).replace(/look safe/,'')));
+   if(s==='alerts'){step('call in view',seen(f,by(f,'Call Rumana')));step('car, plate, place to',/Car to Bashundhara\s*DHA-11-2345/.test(card()));step('second alert of same person',/Also entered a danger zone: Farmgate foot bridge/.test(card()));step('999 and live page',/tel:999/.test(links())&&/\/track\/sample/.test(links()))}
+   if(s==='forced')step('no call to their phone',!/tel:0/.test(links())&&/tel:999/.test(links())&&/Do not call/.test(card()));
+   if(s==='many'){step('two more told',/And 2 more/.test(card()));await press('Rumana Akter needs help');step('no location told',/sent no location/.test(card()));look(f,'many second');await press('Nusrat stopped');step('no phone: map first',by(f,'See where they are'));await press('Show 12 more')}
+   if(s==='calm'){step('reasons after a reload',/left a danger zone[\s\S]*entered a danger zone[\s\S]*was near a reported danger[\s\S]*left the planned route[\s\S]*needed help/.test(text(f)));step('grouped by day',/Today|Yesterday/.test(text(f)));await press('Sadia Rahman left');look(f,'calm open');step('opened is read',!by(f,'Mark all read'));await press('Rumana Akter needed help');await press('Photos and sound');await wait(500);step('evidence',f.contentDocument.querySelectorAll('[role=dialog] img').length===2)}
+   f.remove()}}
+ if(q.get('part')==='17'){
+  const marker=()=>[...f.contentDocument.querySelectorAll('.leaflet-marker-icon')].find(m=>m.offsetWidth===60)?.title;
+  f=await open('alerts',A);await until(()=>marker());step('pin of the first',/Rumana/.test(marker()));await press('Tanvir Ahmed feels unsafe');step('chip changes card and pin',/Tanvir Ahmed\s*feels unsafe/.test(card())&&/Tanvir/.test(marker()));step('warning with a number',by(f,'Call Tanvir'));
+  [...f.contentDocument.querySelectorAll('.leaflet-marker-icon')].find(m=>/Rumana/.test(m.title)).click();await wait(300);step('pin changes card',/Rumana Akter\s*needs help/.test(card()));
+  await press('Tanvir Ahmed feels unsafe');f.contentWindow.previewDeliver('LOCATION_UPDATED',{latitude:1,longitude:1});await wait(200);step('stray position ignored',!/1,1/.test(links()));f.contentWindow.previewDeliver('EMERGENCY_ALERT_BROADCAST',{emergencyId:'64f000000000000000000099',tripId:'t99',commuterId:'u99',commuterName:'Farhana',commuterPhone:'01700000099',vehicleType:'Bus',numberPlate:'DHA-9',destination:'Mirpur 10',trackingToken:'x',location:{latitude:23.76,longitude:90.38},status:'EMERGENCY'});await press('Make smaller');
+  step('new alarm appears',await until(()=>by(f,'Farhana needs help')));step('and does not take the screen',/Tanvir/.test(card()));[...f.contentDocument.querySelectorAll('main button')].find(b=>/^Farhana/.test(b.ariaLabel||'')).click();await wait(200);step('live ride read',/Bus to Mirpur 10\s*DHA-9/.test(card()));
+  f.contentWindow.previewDeliver('EMERGENCY_ALERT',{emergencyId:'64f000000000000000000099',type:'EMERGENCY',title:'SILENT DURESS ALARM: Farhana',message:'Farhana activated SILENT DURESS mode in Bus (DHA-9). Destination: Mirpur 10',user:{id:'u99',name:'Farhana',phone:'01700000099'},location:{latitude:23.76,longitude:90.38}});await wait(300);if(by(f,'Make smaller'))await press('Make smaller');step('forced told live, no call',/may be in danger/.test(card())&&!/tel:0/.test(links()));
+  f.contentWindow.previewDeliver('LOCATION_UPDATED',{tripId:'t99',trackingToken:'x',latitude:23.77,longitude:90.39});f.contentWindow.previewDeliver('LOCATION_UPDATED',{latitude:1,longitude:1});await wait(300);step('map link follows them',/23\.77,90\.39/.test(links()));f.contentWindow.previewDeliver('EMERGENCY_RESOLVED',{emergencyIds:['64f000000000000000000099'],userId:'u99'});await wait(400);if(layerOf(f))await press('Close');step('ended elsewhere: moves on',![...f.contentDocument.querySelectorAll('main button')].some(b=>/^Farhana/.test(b.ariaLabel||''))&&/Rumana|Tanvir/.test(card()));
+  f.remove();}
+ if(q.get('part')==='19'){
+  f=await open('alerts',A);await press('Tanvir Ahmed feels unsafe');await press('It is over');step('asks first',/Is it over for Tanvir/.test(text(f))&&!/for everyone/.test(text(f)));await press('Yes, it is over');step('moved',await until(()=>/Tanvir Ahmed felt unsafe/.test(text(f))));step('right request',req().includes('patch /notifications/64f000000000000000000011/resolve'));
+  await press('It is over');step('alarm: says for everyone',/ends the alarm for everyone/.test(text(f)));await press('Yes, it is over');step('all of hers ended',await has(/No active alerts/));await wait(300);step('both requests',req().filter(x=>/resolve$/.test(x)).length===3);look(f,'all over');f.remove();
+  f=await open('endfail',A);await press('It is over');await press('Yes, it is over');step('failure told, still active',await until(()=>/It is still active/.test(text(f))&&/needs help/.test(card())));f.remove();
+  f=await open('noalerts',A);await until(()=>by(f,'Try again'));f.contentWindow.previewDeliver('SAFETY_WARNING',{notificationId:'zone-1',notificationType:'ZONE_ENTRY',title:'Safety zone entered: X',commuterName:'Joy',senderId:'u4',location:{latitude:23.76,longitude:90.38}});step('live one shows though the rest failed',await until(()=>/Joy\s*entered a danger zone/.test(text(f))&&/Other alerts did not load/.test(text(f))));await press('It is over');await press('Yes, it is over');step('made-up id is never sent',await until(()=>req().filter(x=>x==='get /notifications').length>0&&!req().some(x=>/zone-1/.test(x))));f.remove();
+ }
+ if(q.get('part')==='20'){
+  const give=(n,d)=>f.contentWindow.previewDeliver(n,d),chip=(re)=>[...f.contentDocument.querySelectorAll('main button')].find(b=>re.test(b.ariaLabel||'')),small=async()=>{await wait(300);if(by(f,'Make smaller'))await press('Make smaller')},at={latitude:23.76,longitude:90.38},id=(n)=>'64f0000000000000000000'+n;
+  f=await open('alerts',A);await until(()=>by(f,'Call Rumana'));await wait(300);
+  step('seen warning is saved, alarm is not',String(f.contentWindow.previewRead)===id(12));
+  give('COMMUTER_MARKED_SAFE',{userId:'u8',commuterName:'Rumana Akter'});await wait(300);step('safe: alarm still runs',/Rumana Akter\s*needs help/.test(card()));step('safe: her warning ended',!/Also entered/.test(card()));step('safe: others stay',!!chip(/^Tanvir/));
+  give('EMERGENCY_RESOLVED',{emergencyIds:[id(77)],userId:'u8'});await wait(300);step('her other alarm ending leaves this one',/Rumana Akter\s*needs help/.test(card()));
+  give('COMMUTER_MARKED_SAFE',{userId:'u5'});await wait(300);step('safe ends a warning',!chip(/^Tanvir/)&&/Tanvir Ahmed felt unsafe/.test(text(f)));
+  for(const [n,type,say] of [[91,'ROUTE_DEVIATION',/left the planned route/],[92,'UNEXPECTED_STOP',/stopped/]]){const who='Farhana'+n;
+   give('EMERGENCY_ALERT',{emergencyId:id(n),type:'EMERGENCY',alertType:type,title:'Emergency Alert',message:who+' has triggered an emergency.',user:{id:'u'+n,name:who,phone:'017'},location:at});give('EMERGENCY_ALERT_BROADCAST',{emergencyId:id(n),tripId:'t'+n,commuterId:'u'+n,commuterName:who,commuterPhone:'017',vehicleType:'Bus',numberPlate:n===91?'DHA-9':null,destination:'Mirpur 10',alertType:type,location:at,status:'ACTIVE'});await small();await until(()=>chip(new RegExp('^'+who)));chip(new RegExp('^'+who)).click();await wait(200);step(type+' told live',say.test(card())&&!/needs help/.test(card()));step(type+' ride',(n===91?/Bus to Mirpur 10\s*DHA-9/:/Bus to Mirpur 10/).test(card())&&!/null/.test(card()))}
+  give('EMERGENCY_DURESS_ESCALATED',{emergencyIds:[id(92)],userId:'u92'});give('EMERGENCY_ALERT',{emergencyId:id(92),type:'EMERGENCY',alertType:'PANIC',title:'Emergency Alert',message:'Farhana92 has triggered an emergency.',user:{id:'u92',name:'Farhana92',phone:'017'},location:at});await small();step('forced stays forced',/may be in danger/.test(card())&&!/tel:017/.test(links()));
+  give('SAFETY_WARNING',{notificationId:id(93),notificationType:'ZONE_ENTRY',title:'Safety zone entered: X',commuterName:'Joy',commuterPhone:'01799',senderId:'u93',location:at});await until(()=>chip(/^Joy/));chip(/^Joy/).click();await wait(300);step('live warning has a number',/tel:01799/.test(links()));step('live warning read is saved',f.contentWindow.previewRead.includes(id(93)));f.remove();
+  f=await open('calm',A);await press('Mark all read');await wait(200);step('mark all: one request',req().filter(x=>x==='patch /notifications/read').length===1&&String(f.contentWindow.previewRead)===id(41));f.remove();
+ }
+ const PR='/profile',V='/voice-settings',main=()=>f.contentDocument.querySelector('main').innerText,inp=(i=0)=>f.contentDocument.querySelectorAll('[role=dialog] input')[i],sent=()=>JSON.stringify(f.contentWindow.previewProfile),gone=()=>until(()=>!layerOf(f)),inp2=(i=0)=>f.contentDocument.querySelectorAll('[role=alertdialog] input')[i],secret=(id)=>{if(/second PIN|duress|fake|silent/i.test(text(f)))out.push('FAIL '+id+': mentions the second PIN');if(/sample phrase|lavender/i.test(f.contentDocument.querySelector('main').innerHTML))out.push('FAIL '+id+': phrase in the page')};
+ if(q.get('part')==='21')for(const p of [PR,V])for(const s of ['idle','new','half','long','micblocked','nomic','off','operator']){f=await open(s,p);await wait(300);look(f,p+' '+s);secret(p+' '+s);f.remove()}
+ if(q.get('part')==='22')for(const [s,n,p=PR] of [['idle','phrase'],['idle','pin'],['half','add'],['long','guardian:g3'],['long','details'],['idle','practise',V],['micblocked','mic',V],['nomic','mic',V],['new','location'],['idle','nonsense']]){f=await open(s,p+'?open='+n);await wait(300);look(f,n+' '+s);secret(n);if(n==='nonsense')step('unknown form: page',!layerOf(f));f.remove()}
+ if(q.get('part')==='23'){
+  f=await open('half',PR);await press('No phrase');type(f,inp(),'help');await press('Save phrase');step('one word refused',/two words/.test(text(f)));type(f,inp(),'নীল ছাতা');await press('Save phrase');step('Bangla letters refused',/cannot hear Bangla/.test(text(f)));type(f,inp(),'lavender moonlight');await press('Save phrase');step('the common one refused',/Too many people know/.test(text(f)));step('phrase hidden',getComputedStyle(inp()).webkitTextSecurity==='disc'||inp().type==='password');
+  type(f,inp(),'blue  umbrella');await press('Save phrase');step('password asked',/Type your account password/.test(text(f)));type(f,inp(1),'wrong');await press('Save phrase');step('wrong password told',await until(()=>/not your account password/.test(text(f))));type(f,inp(1),'often wrong');await press('Save phrase');step('wait told',await until(()=>/Try again in 30 seconds/.test(text(f))));look(f,'phrase wait');type(f,inp(1),'sample password');await press('Save phrase');step('phrase saved, form closed',await gone());step('only the phrase sent',sent()==='{"emergencyPhrase":"blue umbrella","currentPassword":"sample password"}');step('tile says own',/Your own, and hidden/.test(main())&&!/umbrella/.test(f.contentDocument.body.innerHTML));
+  await press('Voice phrase');await press('Forgot the one');step('old phrase on a tap',/blue umbrella/.test(text(f)));await press('Back');await gone();
+  await press('No PIN of your own');type(f,inp(),'12');await press('Save PIN');step('short PIN refused',/Type 4 numbers/.test(text(f)));await press('If someone');type(f,inp(),'1357');type(f,inp(1),'1357');await press('Save PIN');step('same PINs refused',/different PIN/.test(text(f)));type(f,inp(1),'9999');type(f,inp(2),'sample password');await press('Save PIN');step('server refusal told',await until(()=>/Choose a different PIN/.test(text(f))));type(f,inp(1),'2468');await press('Save PIN');step('PINs saved',await gone());step('both PINs sent',/"normalPin":"1357","fakePin":"2468"/.test(sent()));step('all four done',!/To do/.test(main()));secret('after saving');f.remove();
+  f=await open('savefail',PR);await press('Alarm PIN');type(f,inp(),'1357');type(f,inp(1),'sample password');await press('Save PIN');step('failure told, PIN kept',await until(()=>/problem is on our side/.test(text(f)))&&inp().value==='1357');f.remove();
+ }
+ if(q.get('part')==='41'){const reqs=()=>f.contentWindow.previewRequests.join('|');
+  f=await open('half','/log-journey');by(f,'To').click();await wait(200);by(f,'Pick on the map').click();await until(()=>by(f,'Go to this place'));await wait(800);by(f,'Go to this place').click();(await until(()=>by(f,'Start ride'))).click();step('no PIN: asked before the ride',await until(()=>/First, your PIN/.test(text(f))));step('no ride yet',!/post \/trips(\||$)/.test(reqs()));look(f,'first PIN');
+  await press('Save and start');step('both asked',/Type 4 numbers/.test(text(f))&&/Type your account password/.test(text(f)));look(f,'first PIN errors');type(f,inp(),'2468');type(f,inp(1),'nope');await press('Save and start');step('wrong password told',await until(()=>/not your account password/.test(text(f))));type(f,inp(1),'sample password');await press('Save and start');step('PIN saved, ride started',await until(()=>by(f,"I've arrived")));
+  by(f,"I've arrived").click();await wait(300);type(f,inp(),'1234');await press('Confirm');step('old common PIN wrong',await until(()=>/Wrong PIN/.test(text(f))));type(f,inp(),'2468');await press('Confirm');step('own PIN finishes',await until(()=>/You've arrived/.test(text(f))));f.remove();
+  f=await open('sos','/');const al=await until(()=>f.contentDocument.querySelector('[role=alertdialog] input'));for(let i=0;i<5;i++){type(f,al,'0000');await until(()=>/Wrong PIN/.test(text(f)));await wait(1400)}type(f,al,'0000');step('wait told, alarm on',await until(()=>/Try again in 2 minutes. The alarm is still on/.test(text(f))));look(f,'alarm wait');f.remove();
+ }
+ if(q.get('part')==='42'){
+  f=await open('sosnopin','/');step('alarm without PIN: make one',await until(()=>/You have no PIN yet/.test(text(f))));look(f,'alarm no PIN');step('999 in view',seen(f,by(f,'Call 999')));type(f,inp2(),'2468');type(f,inp2(1),'sample password');by(f,'Turn alarm off').click();step('alarm off',await until(()=>!f.contentDocument.querySelector('[role=alertdialog]')));f.remove();
+ }
+ if(q.get('part')==='24'){
+  f=await open('new',PR+'?open=add');type(f,inp(),'+880 1700-000003');step('number found',await until(()=>by(f,'Send request to Sadia Rahman')));look(f,'their profile');type(f,inp(),'nobody@example.com');step('nobody found',await has(/Nobody found/));f.contentWindow.previewSearch='';type(f,inp(),'sadia');await wait(900);step('a name is not searched',f.contentWindow.previewSearch===''&&!by(f,'Send request to Sadia Karim'));type(f,inp(),'sadia@example.com');step('no number told',await until(()=>by(f,'Send request to Sadia Karim')));type(f,inp(),'01700000003');await until(()=>by(f,'Send request to Sadia Rahman'));await press('Send request to Sadia Rahman');step('sent, form closed',await gone());step('shown as waiting',/Nobody you know gets your alarm yet\s*S\s*Sadia Rahman\s*Waiting/.test(main()));step('only the person sent',JSON.stringify(f.contentWindow.previewAsk)==='{"relationship":"Guardian","userId":"u3"}');
+  await press('Sadia Rahman');step('says what waiting means',/gets your alarm only after saying yes/.test(text(f)));look(f,'waiting');await press('Take back the request');await gone();step('taken back',!/Sadia/.test(main()));f.remove();
+  f=await open('idle',PR);await press('Rafi');await press('Friend');await press('Save');await gone();step('relation saved',/"relationship":"Friend"/.test(sent()));await press('Rafi');await press('Remove as guardian');step('asks first',/will not get your alarm any more/.test(text(f)));await press('Remove');await gone();step('removed',!/Rafi/.test(main()));f.remove();
+ }
+ if(q.get('part')==='45'){ // guardian requests: the question, Alerts, the link
+  const dlg=()=>f.contentDocument.querySelector('[role=dialog]'),reqs=()=>f.contentWindow.previewRequests.join('|'),store=()=>f.contentWindow.localStorage,store0=()=>localStorage.removeItem('pathprohori_guardian_later');store0();
+  f=await open('asked','/');step('question rises on Home',await until(()=>/guardian of Rumana Akter/.test(text(f))));look(f,'question');for(const t of ['Refuse','Yes, I will','Decide later'])step(t+' in view',seen(f,by(f,t)));
+  by(f,'Decide later').click();await wait(400);step('later: closed, nothing answered',!/answer/.test(reqs()));step('then the next one',await until(()=>/guardian of মোহাম্মদ/.test(text(f))));look(f,'long name');by(f,'Yes, I will').click();step('yes sent',await until(()=>/requests\/u9_me\/answer/.test(reqs())));await until(()=>!dlg());await wait(2500);step('not asked again',!dlg());f.remove();
+  f=await open('asked','/profile');await wait(2500);step('never on another page',!dlg());f.remove();
+  f=await open('asked','/notifications');step('both wait in Alerts',await until(()=>by(f,'Accept Rumana Akter')&&by(f,'Refuse মোহাম্মদ')));look(f,'alerts');by(f,'Accept Rumana Akter').click();step('now watched',await until(()=>by(f,'Stop being the guardian of Rumana Akter')&&!by(f,'Accept Rumana')));by(f,'Refuse মোহাম্মদ').click();step('no more requests',await until(()=>!/Guardian requests/.test(text(f))));
+  by(f,'Stop being the guardian of Tanvir').click();step('asks first',await until(()=>/We tell Tanvir/.test(text(f))));[...dlg()?.querySelectorAll('button')||f.contentDocument.querySelectorAll('[role=alertdialog] button')].find(b=>b.textContent.trim()==='Stop').click();step('stopped',await until(()=>!by(f,'Stop being the guardian of Tanvir')));f.remove();store0();
+  f=await open('new','/profile?open=add');type(f,inp(),'01799 999999');step('no account: a link',await until(()=>/This number has no account/.test(text(f))));look(f,'link form');by(f,'Make a link').click();await wait(200);step('name asked',/Type their name/.test(text(f)));type(f,inp(1),'Ma');by(f,'Make a link').click();step('link shown',await until(()=>/\/guardian\/b2/.test(text(f))));look(f,'link');step('name and number sent',JSON.stringify(f.contentWindow.previewAsk)==='{"relationship":"Guardian","name":"Ma","phone":"01799 999999"}');f.remove();
+  f=await open('saidno','/profile?open=request:me_u5');step('a no is told',await until(()=>/said no and does not get your alarm/.test(text(f))));look(f,'said no');by(f,'Remove from the list').click();step('put away',await until(()=>!dlg()&&!/Tanvir/.test(f.contentDocument.querySelector('main').innerText)));f.remove();
+  f=await open('asks','/');step('Home says waiting',await until(()=>/Waiting for Sadia Rahman/.test(text(f))));f.remove();
+  f=await open('off','/profile?open=add');type(f,inp(),'01700000003');(await until(()=>by(f,'Send request to Sadia Rahman'))).click();step('refusal in the words of the server',await until(()=>/You can ask again tomorrow/.test(text(f))));f.remove();
+  const page=async s=>{f=document.createElement('iframe');f.style=`width:${w}px;height:${h}px;border:0`;f.src=`app.html?offline&s=link-${s}&p=/guardian/x&theme=${q.get('theme')||'light'}`;document.body.append(f);await new Promise(r=>f.onload=r);await until(()=>f.contentDocument.querySelector('h1'));if(f.contentDocument.documentElement.scrollWidth>+w)out.push('link '+s+': page wider than screen')};
+  await page('waiting');step('link: question in Bangla first',/^\S+[\s\S]*আপনি কি Nadia Islam\sএর guardian হবেন/.test(text(f)));by(f,'Yes, I will').click();step('link: yes',await until(()=>/You are a guardian of Nadia Islam now/.test(text(f))));by(f,'Stop').click();step('link: stop',await until(()=>/no longer a guardian/.test(text(f))));f.remove();
+  for(const [s,words] of [['refused',/You said no/],['over',/took you off the list/],['wrong',/does not work any more/],['failed',/Could not load/]]){await page(s);step('link '+s,await until(()=>words.test(text(f))));f.remove()}
+ }
+ if(q.get('part')==='43'){f=await open('idle',PR);
+  await press('Edit your details');await press('Password and sign-ins');look(f,'password');await press('Change password');step('both asked',/Type the password you have now/.test(text(f))&&/Use at least 8/.test(text(f)));look(f,'password errors');
+  type(f,inp(),'wrong');type(f,inp(1),'long enough one');await press('Change password');step('wrong password told',await has(/not your account password/));type(f,inp(),'sample password');await press('Change password');step('changed, form closed',await gone());step('new token kept',f.contentWindow.localStorage.getItem('pathprohori_token')==='sample2');
+  await press('Edit your details');await press('Password and sign-ins');type(f,inp(),'sample password');await press('Only sign out other phones');step('others signed out',await gone());
+  await press('Edit your details');await press('Password and sign-ins');type(f,inp(),'ended');await press('Only sign out other phones');step('ended sign-in goes to Sign in and says why',await has(/Your sign-in has ended/));f.remove();
+ }
+ if(q.get('part')==='26'){f=await open('new',PR);
+  await press('Edit your details');type(f,inp(),' ');await press('Save details');step('empty name refused',/Type your name/.test(text(f)));type(f,inp(),'Nadia');type(f,inp(1),'01711');await press('Save details');await gone();step('details saved',/Nadia\s*01711/.test(main())&&sent()==='{"name":"Nadia","phone":"01711"}');
+  await press('Location not allowed');await press('Allow location');step('location allowed',await has(/It is on/));f.remove();
+ }
+ if(q.get('part')==='27'){
+  f=await open('long',PR);step('three guardians, no add',!by(f,'Add a guardian'));f.remove();f=await open('savefail',PR+'?open=add');type(f,inp(),'sadia@example.com');step('search failure told',await has(/problem is on our side/));f.remove();
+ }
+ if(q.get('part')==='25'){
+  const win=()=>f.contentWindow,sos=()=>win().previewRequests.filter(x=>/emergency|panic/.test(x)&&!/^get/.test(x)).length;
+  f=await open('idle',V);await press('Practise');step('test says so first',/Only a test/.test(text(f)));win().previewHear('hello there');await wait(200);step('other words',/Say your phrase now/.test(text(f)));win().previewHear('sample phrase');step('heard',await has(/Your phrase works/));await wait(800);step('no alarm, nothing sent',!f.contentDocument.querySelector('[aria-modal=true]')&&sos()===0);
+  win().previewHear('sample phrase');await wait(300);step('said again: still only a test',!f.contentDocument.querySelector('[aria-modal=true]')&&sos()===0);await press('Done');await gone();await wait(900);step('mic on again',/Mic on/.test(text(f)));f.remove();
+  f=await open('half',V);step('own phrase first',by(f,'Choose your phrase'));f.remove();f=await open('micblocked',V);await press('Unblock the microphone');step('says how',/load the page again/i.test(text(f)));f.remove();
+  f=await open('idle',V);await press('Mic on');step('off is told',await has(/Voice listening is off/));await press('Turn listening on');await press('Turn listening on');step('on again',await has(/It is on/));f.remove();
+  f=await open('new','/');await press('Add a guardian');step('Home opens the search',await until(()=>layerOf(f)&&/full phone number or email/.test(text(f))));look(f,'from Home');await press('Back');await wait(300);step('then Profile',/Nobody you know/.test(main()));f.remove();
+ }
+ const helper=async(s,p='/')=>{f=await open(s,p);(await until(()=>by(f,'More'))).click();await wait(150);[...f.contentDocument.querySelectorAll('#more-menu button')].find(b=>/assistant|Prohori/i.test(b.textContent)).click();await until(()=>/What do you need/.test(text(f)));await wait(300)};
+ const shows=(re,ms)=>until(()=>re.test(text(f)),ms);const askIt=async(v)=>{type(f,f.contentDocument.querySelector('input[aria-label="Your question"]'),v);await wait(60);by(f,'Send').click();await wait(60)};
+ const tap=async(n)=>{const b=await until(()=>by(f,n),3000);if(!b)out.push('FAIL no button '+n);else b.click();await wait(200)};
+ const chk=(id)=>{look(f,id);const d=f.contentDocument.querySelector('[role=dialog]');if(!d)return out.push('FAIL '+id+': closed');const s=[...d.querySelectorAll('button')].find(b=>/SOS|safe/i.test(b.ariaLabel||''));if(!/operator/.test(id)&&(!s||!seen(f,s)))out.push('FAIL '+id+': SOS not in view');if(!seen(f,d.querySelector('form input')))out.push('FAIL '+id+': field not in view');for(const e of d.querySelectorAll('h1,h2,p,button,a'))if(e.scrollWidth>e.clientWidth+1&&getComputedStyle(e).display!=='inline'&&!/sr-only/.test(e.className))out.push(id+': cut '+e.textContent.slice(0,30))};
+ const inside=(n)=>{const b=by(f,n);step(n+' in view',b&&seen(f,b))};
+ if(q.get('part')==='28'){
+  await helper('idle');chk('start');inside('Call 999');
+  await askIt('A man is following me');step('999 before any answer',/In danger now/.test(text(f))&&/Thinking/.test(text(f)));chk('danger waiting');inside('Call 999');
+  step('then the advice',await shows(/nearest open shop/));step('no ride offered in danger',!by(f,'Start a ride')&&by(f,'See dangers'));chk('danger');
+  await askIt('and then?');step('999 stays for the next question',/Still in danger/.test(text(f)));await shows(/Mirpur Road/);chk('after danger');step('history is sent',f.contentWindow.previewChat.history.length===2);
+  await tap('Earlier answers');step('earlier answers open',/A man is following me/.test(text(f)));chk('earlier');
+  await tap('Close');step('closes',!f.contentDocument.querySelector('[role=dialog]'));by(f,'More').click();await wait(150);[...f.contentDocument.querySelectorAll('#more-menu button')].find(b=>/assistant|Prohori/i.test(b.textContent)).click();await wait(300);step('talk is kept',/Mirpur Road/.test(text(f)));
+  await tap('Start over');step('start over',/What do you need/.test(text(f)));
+  await tap('A safer way');step('asks where to, without the server',/where do you want to go/.test(text(f))&&f.contentDocument.activeElement.tagName==='INPUT');chk('where');
+  await tap('Start over');await tap('I feel anxious');await shows(/nearest open shop/);step('anxious: people, no red card',by(f,'Call someone')&&by(f,'Call 999')&&!/In danger now/.test(text(f)));chk('anxious');
+  await tap('Call someone');step('call list opens above',await shows(/Call someone[\s\S]*Ma/)&&by(f,'Call Ma')&&seen(f,by(f,'Call Ma')));f.remove();
+ }
+ if(q.get('part')==='29'){
+  await helper('fail');await askIt('Which road?');step('server failure in plain words',await shows(/problem is on our side/)&&!/API/.test(text(f)));chk('failed');inside('Try again');await tap('Try again');step('tries again',/Thinking/.test(text(f)));f.remove();
+  await helper('lost');await askIt('I am scared');step('no answer, 999 stays',await shows(/did not get through/)&&/In danger now/.test(text(f)));chk('lost');inside('Call 999');f.remove();
+  await helper('long');await tap('Dangers near me');await shows(/শান্তভাবে/);step('no marks in the answer',!/\*/.test(text(f)));chk('long');f.remove();
+  await helper('late');await askIt('Which road?');step('slow told',await shows(/Still thinking/,12000));step('slow answer comes',await shows(/Mirpur Road/,6000));f.remove();
+  await helper('ride');await tap('A safer way');step('on a ride it asks the server',await until(()=>f.contentWindow.previewChat));await shows(/Mirpur Road/);await tap('See dangers');await wait(300);step('goes there and closes',!f.contentDocument.querySelector('[role=dialog]')&&/dangers?/i.test(text(f)));f.remove();
+  await helper('operator');chk('operator');step('operator: no SOS words',!/SOS/.test(f.contentDocument.querySelector('[role=dialog]').innerText));f.remove();
+ }
+ if(q.get('part')==='30'){
+  await helper('idle','/profile');await tap('SOS: I feel');step('SOS counts here',by(f,'Cancel SOS'));step('SOS warns and shows Home',await until(()=>/You are marked unsafe/.test(text(f))&&!f.contentDocument.querySelector('[role=dialog]'),14000));f.remove();
+  await helper('fail');await tap('SOS: I feel');step('SOS failure seen above the helper',await until(()=>/guardians do not know yet/.test(text(f)),20000));f.remove();
+ }
+ if(q.get('part')==='32'){ // the dark mode switch
+  const f=await open('idle','/'),d=f.contentDocument,root=d.documentElement,sw=()=>d.querySelector('[role=switch]'),store=()=>f.contentWindow.localStorage.getItem('pathprohori_theme');
+  const step=(n,ok)=>out.push((ok?'ok   ':'FAIL ')+n);
+  step('starts light',root.dataset.theme==='light');by(f,'More').click();await until(sw);
+  step('off at first',sw().getAttribute('aria-checked')==='false');sw().scrollIntoView({block:'nearest'});await wait(50);
+  const r=sw().getBoundingClientRect();step('in view, tall enough',r.height>=44&&r.top>=0&&r.bottom<=h);
+  sw().click();await wait(400);step('turns dark, menu stays',root.dataset.theme==='dark'&&sw()?.getAttribute('aria-checked')==='true');
+  step('kept',store()==='dark');step('page is dark',f.contentWindow.getComputedStyle(d.body).backgroundColor==='rgb(10, 14, 26)');step('no leftovers',!root.classList.contains('theme-changing'));
+  sw().click();await wait(400);step('back to light',root.dataset.theme==='light'&&store()==='light');by(f,'More').click();await wait(200);d.querySelector('header [aria-label="Ask Prohori"]').click();step('header opens the assistant',await until(()=>d.querySelector('#assistant-title')));f.remove()}
+ if(q.get('part')==='44'){ // an alarm started by voice: a small bar, no sound, nothing that looks like an alarm
+  const say=async(s,p='/')=>{f=await open(s,p);const W=f.contentWindow;W.beeps=0;const make=W.AudioContext;W.AudioContext=W.webkitAudioContext=function(){W.beeps++;return new make()};await wait(900);W.previewHear('sample phrase');return until(()=>/Updating map/.test(text(f)))};
+  const sent=()=>f.contentWindow.previewRequests.join('|'),store=()=>f.contentWindow.localStorage.getItem('pathprohori_quiet_alarm'),input=()=>f.contentDocument.querySelector('[role=dialog] input');
+  const calm=(id)=>{const t=text(f);step(id+': no word of an alarm',!/SOS is on|alarm|unsafe|guardians? (was|were)|999/i.test(t.replace(/Panic|SOS\b(?! is)/g,'').replace(/Arrival alarm[^\n]*(\n[^\n]*)?/g,'')));step(id+': no sound',f.contentWindow.beeps===0);step(id+': no full screen',!f.contentDocument.querySelector('[role=alertdialog]'));look(f,id)};
+  step('bar shows',await say('ride'));calm('counting');const b=by(f,'Undo').getBoundingClientRect();step('Undo in view, tall enough',b.height>=48&&b.right<=w&&b.top>=0);
+  await wait(1200);by(f,'Undo').click();await wait(300);step('undo leaves nothing',!/Updating map|cancelled/.test(text(f))&&!/panic/.test(sent())&&!store());
+  await wait(500);f.contentWindow.previewHear('sample phrase');step('hears it again',await until(()=>/Updating map/.test(text(f))));step('sent after 10 s',await until(()=>/trigger-panic/.test(sent()),14000));await until(()=>/Map (not )?updated/.test(text(f)));await wait(300);calm('sent');step('Home still shows the ride',by(f,"I've arrived"));step('kept for a reload',store());
+  by(f,'Map updated').click();step('tap opens the PIN',await until(input));calm('PIN');type(f,input(),'9999');step('wrong PIN told',await until(()=>/Wrong PIN. Try again/.test(text(f))));calm('wrong PIN');
+  type(f,input(),'1234');step('right PIN ends it, no message',await until(()=>!input()&&!/Map updated/.test(text(f))));await wait(200);step('nothing said',!/Alarm is off/.test(text(f))&&!store());
+  by(f,'Panic').click();step('Panic is still loud',await until(()=>/Alarm goes out in/.test(text(f)))&&f.contentWindow.beeps>0);f.remove();
+  await say('ride');await wait(300);by(f,'Panic').click();step('Panic opens the full screen',await until(()=>/Alarm goes out in/.test(text(f))));await wait(1300);step('and is loud',f.contentWindow.beeps>0);f.remove();
+  await say('cut');step('failure told quietly',await until(()=>/Map not updated/.test(text(f)),26000));calm('failed');const n=sent().split('trigger-panic').length;by(f,'Try again').click();step('sends again',await until(()=>sent().split('trigger-panic').length>n));f.remove();
+  await say('idle');step('without a ride too',await until(()=>/emergency.trigger/.test(sent()),14000));await until(()=>/Map (not )?updated/.test(text(f)));calm('no ride');by(f,'Map').click;f.remove();
+ }
+ if(q.get('part')==='31'){
+  const P2='/live-danger-feed';const openPdf=async(s)=>{f=await open(s,P2);await tap('PDF for police');await shows(/Report for police/);await wait(300)};
+  await openPdf('operator');look(f,'operator police');inside('Save as PDF');const n=()=>+(/(\d+) reports? in the PDF/.exec(text(f))?.[1]||0);const serious=n();[...f.contentDocument.querySelectorAll('[role=dialog] button')].find(b=>b.textContent==='All').click();await wait(200);const every=n();step('count follows the choice '+serious+' of '+every,every>serious&&serious>0);
+  await tap('24 hours');step('time counts',n()<every&&n()>0);await tap('Any time');
+  const win=f.contentWindow;let blob;const make=win.URL.createObjectURL;win.URL.createObjectURL=(b)=>{blob=b;return make.call(win.URL,b)};await tap('Save as PDF');step('PDF is made and the form closes',await until(()=>blob&&/PDF saved/.test(text(f)),15000));out.push('     '+blob?.type+' '+blob?.size);f.remove();
+ }
+ o.textContent=w+'x'+h+' part '+q.get('part')+'\n'+[...new Set(out)].join('\n')})().catch(e=>{o.textContent=w+'x'+h+' STOPPED '+e.message+'\n'+out.join('\n')})
+</script>

@@ -1,0 +1,5 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;padding:16px;display:grid;grid-template-columns:repeat(5,360px);gap:16px;background:#8892a8;width:max-content"><script>
+// Preview only: the main pages side by side. ?theme=dark
+const q=new URLSearchParams(location.search);
+[['/','idle'],['/log-journey','idle'],['/live-danger-feed','idle'],['/incident/i4','idle'],['/notifications','alerts'],['/profile','idle'],['/voice-settings','idle'],['/','ride'],['/login','signin'],['/track/x','shared-live']].forEach(([p,s])=>{const f=document.createElement('iframe');f.style='width:360px;height:720px;border:0';f.src=`app.html?s=${s}&p=${p}&theme=${q.get('theme')||'light'}`;document.body.append(f)});
+</script>

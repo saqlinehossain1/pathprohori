@@ -1,9 +1,17 @@
 /* PATHPROHORI Service Worker for Browser Web Push Notifications */
 
+self.addEventListener('install', function () {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', function (event) {
+  event.waitUntil(self.clients.claim());
+});
+
 self.addEventListener('push', function (event) {
   let data = {
-    title: '🚨 PATHPROHORI Emergency Alert',
-    body: 'An emergency signal was detected!',
+    title: 'Path Prohori',
+    body: 'নতুন সতর্কতা আছে। New alert, tap to see it.',
     icon: '/logo.png',
     url: '/',
   };
@@ -30,7 +38,7 @@ self.addEventListener('push', function (event) {
       url: targetUrl,
     },
     actions: [
-      { action: 'open_app', title: 'Open Live Stream' },
+      { action: 'open_app', title: 'দেখুন / Open' },
     ],
   };
 
@@ -47,7 +55,7 @@ self.addEventListener('notificationclick', function (event) {
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clientList) {
-      // 1. If an open tab matches targetUrl exactly, focus it
+      // 1. If an open tab already matches targetUrl, focus it
       for (let i = 0; i < clientList.length; i++) {
         const client = clientList[i];
         if (client.url === targetUrl && 'focus' in client) {
@@ -55,16 +63,28 @@ self.addEventListener('notificationclick', function (event) {
         }
       }
 
-      // 2. If an open tab from this origin exists, focus and navigate to targetUrl
+      // 2. Try focusing an existing origin tab and navigating it, falling back to openWindow on mobile
       for (let i = 0; i < clientList.length; i++) {
         const client = clientList[i];
-        if ('navigate' in client && 'focus' in client) {
-          client.focus();
-          return client.navigate(targetUrl);
+        if (client.url && client.url.startsWith(self.location.origin) && 'focus' in client) {
+          return client
+            .focus()
+            .then(function (focusedClient) {
+              const target = focusedClient || client;
+              if ('navigate' in target) {
+                return target.navigate(targetUrl).catch(function () {
+                  return clients.openWindow ? clients.openWindow(targetUrl) : null;
+                });
+              }
+              return clients.openWindow ? clients.openWindow(targetUrl) : null;
+            })
+            .catch(function () {
+              return clients.openWindow ? clients.openWindow(targetUrl) : null;
+            });
         }
       }
 
-      // 3. Otherwise open new window at targetUrl
+      // 3. Otherwise open a new window/tab directly at targetUrl
       if (clients.openWindow) {
         return clients.openWindow(targetUrl);
       }

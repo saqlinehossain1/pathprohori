@@ -15,12 +15,10 @@ export const useSafetyCheck = (trip) => {
   useEffect(() => {
     const handleRequired = (payload) => {
       if (!payload?.tripId || String(payload.tripId) !== String(tripIdRef.current)) return;
-      console.warn('[Safety Check] Received safety check request from server:', payload);
       setPendingCheck(payload);
     };
     const handleResolved = (payload) => {
       if (!payload?.tripId || String(payload.tripId) !== String(tripIdRef.current)) return;
-      console.log('[Safety Check] Safety check resolved:', payload);
       setPendingCheck(null);
     };
 
@@ -32,10 +30,17 @@ export const useSafetyCheck = (trip) => {
     };
   }, []);
 
-  // A new trip, or this one leaving ACTIVE status (completed, or escalated to EMERGENCY by
-  // this same check timing out), clears any stale pending check from the UI.
+  // A check that was sent while the app was closed or reloading arrives with the trip instead.
+  const waiting = trip?.safetyCheck?.active ? trip.safetyCheck : null;
   useEffect(() => {
-    if (trip?.status !== 'ACTIVE') {
+    if (waiting && new Date(waiting.expiresAt) > new Date()) {
+      setPendingCheck({ tripId: tripIdRef.current, reason: waiting.reason, expiresAt: waiting.expiresAt });
+    }
+  }, [trip?._id, waiting?.expiresAt]);
+
+  // A ride that ended or is in alarm clears the question. A lost signal does not: the server still waits for the answer.
+  useEffect(() => {
+    if (!['ACTIVE', 'SIGNAL_LOST'].includes(trip?.status)) {
       setPendingCheck(null);
     }
   }, [trip?._id, trip?.status]);
@@ -45,7 +50,6 @@ export const useSafetyCheck = (trip) => {
     try {
       setResponding(true);
       await tripApi.respondToSafetyCheck(tripIdRef.current);
-      console.log("[Safety Check] Commuter confirmed \"I'm Safe\".");
       setPendingCheck(null);
     } catch (err) {
       console.error("[Safety Check] Failed to submit \"I'm Safe\" response:", err);

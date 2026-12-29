@@ -1,34 +1,51 @@
 import React, { createContext, useState, useEffect } from 'react';
 import authApi from '../api/authApi';
+import { whenSignInEnds } from '../api/axiosConfig';
+import { joinUserRoom } from '../services/socket';
+import { forgetPhone } from '../utils/forgetPhone';
 
 export const AuthContext = createContext();
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [sessionError, setSessionError] = useState(false);
+  // The server no longer accepts this sign-in. App decides when to leave, so an open alarm stays on the screen. Sign in then says why it is there.
+  const [signInEnded, setSignInEnded] = useState(false);
 
-  useEffect(() => {
-    const fetchCurrentUser = async () => {
-      const token = localStorage.getItem('pathprohori_token');
-      if (token) {
-        try {
-          const data = await authApi.getCurrentUser();
-          setUser(data);
-        } catch (error) {
-          console.error('Failed to load user session token:', error);
-          localStorage.removeItem('pathprohori_token');
-          setUser(null);
+  const leave = () => {
+    localStorage.removeItem('pathprohori_token');
+    setUser(null);
+  };
+
+  const restoreSession = async () => {
+    setLoading(true);
+    setSessionError(false);
+    if (localStorage.getItem('pathprohori_token')) {
+      try {
+        setUser(await authApi.getCurrentUser());
+      } catch (error) {
+        console.error('Failed to load user session token:', error);
+        // Only the server saying no ends the session. A weak connection must not sign people out.
+        if (error.response?.status === 401) {
+          leave();
+        } else {
+          setSessionError(true);
         }
       }
-      setLoading(false);
-    };
+    }
+    setLoading(false);
+  };
 
-    fetchCurrentUser();
+  useEffect(() => {
+    whenSignInEnds(() => setSignInEnded(true));
+    restoreSession();
   }, []);
 
   const login = async (email, password) => {
     const data = await authApi.login({ email, password });
     localStorage.setItem('pathprohori_token', data.token);
+    setSignInEnded(false);
     setUser(data);
     return data;
   };
@@ -36,13 +53,22 @@ export const AuthProvider = ({ children }) => {
   const register = async (userData) => {
     const data = await authApi.register(userData);
     localStorage.setItem('pathprohori_token', data.token);
+    setSignInEnded(false);
     setUser(data);
     return data;
   };
 
-  const logout = () => {
-    localStorage.removeItem('pathprohori_token');
-    setUser(null);
+  const logout = async () => {
+    await forgetPhone();
+    setSignInEnded(false);
+    leave();
+  };
+
+  /** After the other phones were signed out, this one goes on with a new token. */
+  const renewSignIn = (token) => {
+    localStorage.setItem('pathprohori_token', token);
+    setSignInEnded(false);
+    joinUserRoom();
   };
 
   const updateUserProfile = (updatedData) => {
@@ -55,9 +81,14 @@ export const AuthProvider = ({ children }) => {
         user,
         setUser,
         loading,
+        sessionError,
+        restoreSession,
         login,
         register,
         logout,
+        renewSignIn,
+        signInEnded,
+        leave,
         updateUserProfile,
       }}
     >

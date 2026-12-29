@@ -6,6 +6,7 @@ import { tripApi } from '../api/tripApi';
 import { triggerEmergency as triggerStandaloneEmergency, resolveEmergency as resolveStandaloneEmergency } from '../services/emergencyService';
 import { captureEvidenceBurst } from '../services/evidenceLockerService';
 import { getSosCoords } from '../utils/sosLocation';
+import { ownPhrase } from '../utils/safetySetup';
 
 // A forgotten voice test must not leave the real voice SOS paused.
 const PRACTICE_TIMEOUT_MS = 60000;
@@ -57,6 +58,8 @@ const playEmergencySirenSound = () => {
 };
 
 const MAX_SOS_ATTEMPTS = 3;
+// The server does different work for the two PINs. This wait hides the difference in time.
+const MIN_PIN_CHECK_MS = 1200;
 const ACTIVE_SOS_KEY = 'pathprohori_active_sos';
 const ACTIVE_SOS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -73,6 +76,17 @@ const loadActiveSos = (userId) => {
     const saved = JSON.parse(localStorage.getItem(ACTIVE_SOS_KEY));
     const isCurrent = Date.now() - saved.startedAt < ACTIVE_SOS_MAX_AGE_MS;
     return isCurrent && String(saved.userId) === String(userId) ? saved : null;
+  } catch {
+    return null;
+  }
+};
+
+// Remembers that the alarm began with the voice phrase, so a reload does not open the red screen.
+const QUIET_KEY = 'pathprohori_quiet_alarm';
+const loadQuietFor = () => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(QUIET_KEY));
+    return Date.now() - saved.startedAt < ACTIVE_SOS_MAX_AGE_MS ? saved.userId : null;
   } catch {
     return null;
   }
@@ -110,12 +124,14 @@ export const VoiceProvider = ({ children }) => {
   const [emergencyActive, setEmergencyActive] = useState(false);
   const [activeEmergencyId, setActiveEmergencyId] = useState(null);
   const [deactivatingAlarm, setDeactivatingAlarm] = useState(false);
+  // An alarm started by voice makes no sound and shows only a small bar: whoever is near must not notice it.
+  const [quietFor, setQuietFor] = useState(loadQuietFor);
+  const isQuietAlarm = Boolean(user?._id) && quietFor === user._id;
+  const isQuietRef = useRef(isQuietAlarm);
+  isQuietRef.current = isQuietAlarm;
 
-  const [emergencyPhraseInput, setEmergencyPhraseInput] = useState(
-    user?.emergencyPhrase || 'Lavender Moonlight'
-  );
-  const [normalPinInput, setNormalPinInput] = useState('');
-  const [fakePinInput, setFakePinInput] = useState('');
+  // Listening needs a signed-in person who has chosen a phrase.
+  const isVoiceOn = handsFreeActive && Boolean(ownPhrase(user));
 
   // Refs for stable callbacks
   const recognitionRef = useRef(null);
@@ -124,12 +140,11 @@ export const VoiceProvider = ({ children }) => {
   const intentionalStopRef = useRef(false);
   const permissionDeniedRef = useRef(false);
   const retryCountRef = useRef(0);
-  const handsFreeActiveRef = useRef(handsFreeActive);
+  const handsFreeActiveRef = useRef(isVoiceOn);
   const alarmTimerActiveRef = useRef(alarmTimerActive);
   const emergencyActiveRef = useRef(emergencyActive);
   const activeTripRef = useRef(activeTrip);
   const userRef = useRef(user);
-  const emergencyPhraseInputRef = useRef(emergencyPhraseInput);
   const phraseMatchedRef = useRef(false);
   const restartTimeoutRef = useRef(null);
   const gracefulUiTimeoutRef = useRef(null);
@@ -150,10 +165,21 @@ export const VoiceProvider = ({ children }) => {
     }
   }, []);
 
+  const setQuietAlarm = useCallback((isQuiet) => {
+    const userId = isQuiet ? userRef.current?._id : null;
+    isQuietRef.current = Boolean(userId);
+    setQuietFor(userId || null);
+    try {
+      if (userId) localStorage.setItem(QUIET_KEY, JSON.stringify({ userId, startedAt: Date.now() }));
+      else localStorage.removeItem(QUIET_KEY);
+    } catch {}
+  }, []);
+  const showFullAlarm = useCallback(() => setQuietAlarm(false), [setQuietAlarm]);
+
   // Sync refs with state
   useEffect(() => {
-    handsFreeActiveRef.current = handsFreeActive;
-  }, [handsFreeActive]);
+    handsFreeActiveRef.current = isVoiceOn;
+  }, [isVoiceOn]);
 
   useEffect(() => {
     alarmTimerActiveRef.current = alarmTimerActive;
@@ -179,25 +205,20 @@ export const VoiceProvider = ({ children }) => {
         setSosResult(null);
         setEmergencyActive(false);
         emergencyActiveRef.current = false;
+        setQuietAlarm(false);
       }
+      // Left over from an alarm that ended while the app was closed.
+      if (activeTrip && !alarmTimerActiveRef.current && isQuietRef.current) setQuietAlarm(false);
     }
-  }, [activeTrip]);
+  }, [activeTrip, setQuietAlarm]);
 
   useEffect(() => {
     userRef.current = user;
-    if (user?.emergencyPhrase) {
-      setEmergencyPhraseInput(user.emergencyPhrase);
-      emergencyPhraseInputRef.current = user.emergencyPhrase;
-    }
   }, [user]);
-
-  useEffect(() => {
-    emergencyPhraseInputRef.current = emergencyPhraseInput;
-  }, [emergencyPhraseInput]);
 
   // Persist hands-free preference
   const setHandsFreeActive = useCallback((val) => {
-    const nextVal = typeof val === 'function' ? val(handsFreeActiveRef.current) : val;
+    const nextVal = Boolean(val);
     setHandsFreeActiveState(nextVal);
     try {
       localStorage.setItem('pathprohori_handsfree_voice', String(nextVal));
@@ -205,18 +226,15 @@ export const VoiceProvider = ({ children }) => {
     if (!nextVal) {
       stopListening();
     } else {
+      // Also without a phrase: this is what asks for the microphone. Nothing can match then.
       startListening();
     }
   }, []);
 
-  const saveSettings = async (phrase, normalPin, fakePin) => {
+  // { emergencyPhrase, normalPin, fakePin }: only what changes, with currentPassword.
+  const saveSettings = async (settings) => {
     try {
       setSavingPhrase(true);
-      const settings = {
-        emergencyPhrase: phrase || emergencyPhraseInput,
-      };
-      if (normalPin) settings.normalPin = normalPin;
-      if (fakePin) settings.fakePin = fakePin;
       const updatedUser = await authApi.updateProfile(settings);
       setUser((prev) => ({ ...prev, ...updatedUser }));
       return updatedUser;
@@ -268,6 +286,13 @@ export const VoiceProvider = ({ children }) => {
         sos.standalone = false;
         const res = await tripApi.triggerPanic(currentTrip._id, isDuress, coords);
         sos.sent = true;
+        // The ride was already over, so the alarm went out without it.
+        if (res.withoutRide) {
+          sos.standalone = true;
+          saveActiveSos({ userId: userRef.current?._id, emergencyId: res.emergencyId, startedAt: Date.now() });
+          setActiveTrip?.(null);
+          return res;
+        }
         if (setActiveTrip) setActiveTrip(res.trip || res);
         return { ...res, emergencyId: res.emergencyId || res.emergency?._id };
       }
@@ -292,7 +317,7 @@ export const VoiceProvider = ({ children }) => {
           setSosStatus('SENT');
           if (res.emergencyId) {
             setActiveEmergencyId(res.emergencyId);
-            captureEvidenceBurst(res.emergencyId).catch((err) =>
+            captureEvidenceBurst(res.emergencyId, { isQuiet: isQuietRef.current }).catch((err) =>
               console.warn('[Evidence Locker Error]', err)
             );
           }
@@ -314,7 +339,7 @@ export const VoiceProvider = ({ children }) => {
   }, [setActiveTrip]);
 
   // Execute actual emergency alarm dispatch (after a countdown or manual skip)
-  const executeEmergencyAlarm = useCallback(async (isDuress = false, { siren = true } = {}) => {
+  const executeEmergencyAlarm = useCallback(async (isDuress = false) => {
     if (countdownIntervalRef.current) {
       clearInterval(countdownIntervalRef.current);
       countdownIntervalRef.current = null;
@@ -329,8 +354,7 @@ export const VoiceProvider = ({ children }) => {
     setEmergencyActive(true);
     emergencyActiveRef.current = true;
 
-    // Play full urgent siren
-    if (siren) playEmergencySirenSound();
+    if (!isQuietRef.current) playEmergencySirenSound();
 
     await dispatchSos(isDuress);
   }, [dispatchSos]);
@@ -338,12 +362,6 @@ export const VoiceProvider = ({ children }) => {
   const retrySos = useCallback(() => {
     if (sosRef.current && !sosRef.current.sent) dispatchSos(false);
   }, [dispatchSos]);
-
-  // The phone SOS button has its own countdown and, as before, no siren.
-  const sendSosNow = useCallback(() => {
-    stopListening();
-    return executeEmergencyAlarm(false, { siren: false });
-  }, [executeEmergencyAlarm, stopListening]);
 
   // Send as soon as the connection is back.
   useEffect(() => {
@@ -372,9 +390,9 @@ export const VoiceProvider = ({ children }) => {
     setAlarmTimerActive(false);
     alarmTimerActiveRef.current = false;
     setGraceCountdown(10);
+    setQuietAlarm(false);
     phraseMatchedRef.current = false;
     setKeywordMatched(false);
-    console.log('🛡️ Voice Emergency Alarm Timer Cancelled by User (Safe).');
 
     // Auto-resume hands-free listening if enabled
     if (handsFreeActiveRef.current) {
@@ -389,12 +407,12 @@ export const VoiceProvider = ({ children }) => {
     executeEmergencyAlarm(false);
   }, [executeEmergencyAlarm]);
 
-  // Start 10-Second Alarm Countdown Timer immediately when phrase is detected
-  const triggerAlarmTimer = useCallback((isDuress = false) => {
+  // The 10 seconds before an alarm goes out. Only the voice phrase starts it quietly.
+  const triggerAlarmTimer = useCallback((isDuress = false, isQuiet = false) => {
     if (alarmTimerActiveRef.current || emergencyActiveRef.current) return;
     clearPractice();
+    setQuietAlarm(isQuiet);
 
-    console.warn('🚨 INITIATING 10-SECOND EMERGENCY ALARM COUNTDOWN TIMER!');
     phraseMatchedRef.current = true;
     setKeywordMatched(true);
     setAlarmTimerActive(true);
@@ -422,8 +440,7 @@ export const VoiceProvider = ({ children }) => {
     }
     setIsListening(false);
 
-    // Immediate initial audio beep
-    playCountdownBeep(980);
+    if (!isQuiet) playCountdownBeep(980);
 
     if (countdownIntervalRef.current) {
       clearInterval(countdownIntervalRef.current);
@@ -437,18 +454,19 @@ export const VoiceProvider = ({ children }) => {
       if (remaining > 0) {
         // Play urgent tick each second
         const pitch = remaining <= 3 ? 1200 : remaining <= 6 ? 1050 : 880;
-        playCountdownBeep(pitch);
+        if (!isQuietRef.current) playCountdownBeep(pitch);
       } else {
         clearInterval(countdownIntervalRef.current);
         countdownIntervalRef.current = null;
         executeEmergencyAlarm(isDuress);
       }
     }, 1000);
-  }, [executeEmergencyAlarm]);
+  }, [clearPractice, executeEmergencyAlarm, setQuietAlarm]);
 
   // Deactivate active emergency via Normal PIN or Silent Duress PIN
   const deactivateAlarm = useCallback(async (pin) => {
     setDeactivatingAlarm(true);
+    const minimumWait = new Promise((resolve) => setTimeout(resolve, MIN_PIN_CHECK_MS));
     try {
       // Let a send in progress finish first, or it could start an alert after the PIN.
       if (sosRef.current) sosRef.current.stopRetrying = true;
@@ -457,6 +475,7 @@ export const VoiceProvider = ({ children }) => {
       const currentTrip = activeTripRef.current;
       if (currentTrip && currentTrip._id && !(sosRef.current?.standalone && sosRef.current.sent)) {
         const res = await tripApi.deactivateAlarm(currentTrip._id, { pinCode: pin, pin });
+        await minimumWait;
         if (setActiveTrip) {
           setActiveTrip((prev) =>
             prev ? { ...prev, status: res.status || 'ACTIVE', emergencySource: undefined } : prev
@@ -464,6 +483,7 @@ export const VoiceProvider = ({ children }) => {
         }
       } else {
         await resolveStandaloneEmergency(activeEmergencyId, pin);
+        await minimumWait;
       }
 
       sosRef.current = null;
@@ -473,6 +493,7 @@ export const VoiceProvider = ({ children }) => {
       setEmergencyActive(false);
       emergencyActiveRef.current = false;
       setActiveEmergencyId(null);
+      setQuietAlarm(false);
       phraseMatchedRef.current = false;
       setKeywordMatched(false);
 
@@ -490,7 +511,7 @@ export const VoiceProvider = ({ children }) => {
     } finally {
       setDeactivatingAlarm(false);
     }
-  }, [activeEmergencyId, retrySos, setActiveTrip]);
+  }, [activeEmergencyId, retrySos, setActiveTrip, setQuietAlarm]);
 
   // Start Speech Recognition (stable, zero-jitter lifecycle)
   const startListening = useCallback(() => {
@@ -569,11 +590,7 @@ export const VoiceProvider = ({ children }) => {
         rollingSpeechRef.current = { text: primaryText, updatedAt: now };
 
         // Normalize spoken text and target secret emergency phrase
-        const targetPhrase =
-          userRef.current?.emergencyPhrase ||
-          emergencyPhraseInputRef.current ||
-          'Lavender Moonlight';
-        const cleanTarget = targetPhrase
+        const cleanTarget = ownPhrase(userRef.current)
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, ' ')
           .trim();
@@ -612,8 +629,7 @@ export const VoiceProvider = ({ children }) => {
           !alarmTimerActiveRef.current &&
           !emergencyActiveRef.current
         ) {
-          console.warn('🎙️ SECRET EMERGENCY PHRASE HEARD! AUTO-TRIGGERING ALARM TIMER NOW!');
-          triggerAlarmTimer(false);
+          triggerAlarmTimer(false, true);
         }
       };
 
@@ -707,6 +723,7 @@ export const VoiceProvider = ({ children }) => {
 
   const startPractice = useCallback(() => {
     setPracticeMatched(false);
+    if (!ownPhrase(userRef.current)) return false;
     // Set first: a phrase heard from here on is only practice.
     practiceRef.current = true;
     if (!startListening()) {
@@ -725,7 +742,9 @@ export const VoiceProvider = ({ children }) => {
       window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) return;
 
-    if (handsFreeActive) {
+    if (!isVoiceOn) {
+      stopListening();
+    } else {
       // Attempt immediate auto-start
       startListening();
 
@@ -781,7 +800,7 @@ export const VoiceProvider = ({ children }) => {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       };
     }
-  }, [handsFreeActive, startListening]);
+  }, [isVoiceOn, startListening, stopListening]);
 
   // Clean up on unmount
   useEffect(() => {
@@ -806,19 +825,12 @@ export const VoiceProvider = ({ children }) => {
         transcript,
         keywordMatched,
         setKeywordMatched,
-        emergencyPhraseInput,
-        setEmergencyPhraseInput,
-        normalPinInput,
-        setNormalPinInput,
-        fakePinInput,
-        setFakePinInput,
         savingPhrase,
         saveSettings,
         startListening,
         stopListening,
         sosStatus,
         sosResult,
-        sendSosNow,
         retrySos,
         practiceActive,
         practiceMatched,
@@ -835,6 +847,8 @@ export const VoiceProvider = ({ children }) => {
         triggerAlarmNow,
         emergencyActive,
         setEmergencyActive,
+        isQuietAlarm,
+        showFullAlarm,
         activeEmergencyId,
         deactivateAlarm,
         deactivatingAlarm,

@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><body><pre id="o">running</pre><script>
+// Preview only: opens one sample in every situation at a phone size, lists what does not fit, then walks a report through. ?z=360x640&v=a
+const wait=(ms)=>new Promise(r=>setTimeout(r,ms)),out=[],q=new URLSearchParams(location.search),v=q.get('v'),[w,h]=q.get('z').split('x');
+const open=async(s)=>{const f=document.createElement('iframe');f.style=`width:${w}px;height:${h}px;border:0`;f.src=`danger.html?v=${v}&s=${s}`;document.body.append(f);await new Promise(r=>f.onload=r);for(let i=0;i<40&&!f.contentDocument.querySelector('nav');i++)await wait(100);await wait(400);return f};
+const name=(b)=>(b.ariaLabel||b.textContent).trim(),by=(f,t)=>[...f.contentDocument.querySelectorAll('button')].filter(b=>name(b).startsWith(t)).at(-1);
+const seen=(f,b)=>{const r=b.getBoundingClientRect(),e=f.contentDocument.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!e&&b.contains(e)};
+(async()=>{let n=0;
+for(const s of ['list','open','many','off','filter','none','failed','loading','report','form','sent']){const f=await open(s),d=f.contentDocument;n++;
+ if(d.documentElement.scrollWidth>+w)out.push(s+': page wider than screen');
+ const sos=[...d.querySelectorAll('button')].find(b=>/SOS/.test(name(b))&&b.offsetWidth>=64);if(!sos||!seen(f,sos))out.push(s+': SOS covered');
+ for(const b of d.querySelectorAll('button')){const r=b.getBoundingClientRect();if(r.width&&(r.width<44||r.height<44))out.push(s+': small target '+name(b).slice(0,24)+' '+Math.round(r.width)+'x'+Math.round(r.height))}
+ for(const e of d.querySelectorAll('button span,h1,h2,p')){if(e.scrollWidth>e.clientWidth+1&&e.clientWidth>1&&getComputedStyle(e).display!=='inline'&&!/ellipsis/.test(getComputedStyle(e).textOverflow))out.push(s+': cut text '+e.textContent.slice(0,24))}
+ f.remove()}
+const f=await open('list'),go=async t=>{const b=by(f,t);if(!b){out.push('flow: no '+t);return}b.click();await wait(400)};
+await go(v==='a'?'Report something else':'Report');await go('Broken road');const send=by(f,'Send report');out.push('Send in view: '+seen(f,send));await go('Send report');
+out.push('Told it was sent: '+/Report sent/.test(f.contentDocument.body.innerText)+', in the list: '+/Broken road/.test(f.contentDocument.body.innerText));
+if(v!=='c')await go('Flooded roadTake');await go('Yes');out.push('Vote shown: '+!!f.contentDocument.querySelector('[aria-pressed=true] .font-semibold'));
+if(v==='c'){const ul=f.contentDocument.querySelector('ul.snap-x');ul.scrollTo({left:ul.children[2].offsetLeft-16});await wait(700);const big=[...f.contentDocument.querySelectorAll('.leaflet-marker-icon')].find(m=>m.offsetWidth===56);out.push('Swipe picks the sign: '+big?.title+' / card: '+ul.children[2].querySelector('h2').textContent)}
+o.textContent=v+' '+n+' screens at '+w+'x'+h+'\n'+[...new Set(out)].join('\n')})()
+</script>

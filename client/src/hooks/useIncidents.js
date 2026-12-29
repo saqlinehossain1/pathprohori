@@ -1,200 +1,164 @@
-import { useState, useEffect, useCallback, useContext } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import incidentApi from '../api/incidentApi';
+import { getLevel } from '../components/incidents/dangerKinds';
 import { AuthContext } from '../context/AuthContext';
+import { metresBetween } from '../utils/format';
+import { useNearby } from './useNearby';
 
-// Haversine distance formula calculation in kilometers
-const calculateDistanceKm = (lat1, lon1, lat2, lon2) => {
-  if (!lat1 || !lon1 || !lat2 || !lon2) return 0.8;
-  const R = 6371; // Radius of earth in km
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Math.round(R * c * 10) / 10;
+const NEAR_METRES = 5000;
+// Distances and order change only after this much movement, so the list stays still while it is being read.
+const STEP_METRES = 100;
+// The server marks a report once this many people have confirmed it.
+const CONFIRMED_BY = 10;
+const LOCATION_WAIT = 2000;
+
+export const idOf = (value) => String(value?._id || value || '');
+const without = (list, id) => (list || []).filter((item) => idOf(item) !== id);
+
+/** The list with this person's answer put in or taken out: the same answer again takes it away, as on the server. */
+export const withAnswer = (item, mine, other, userId) => {
+  const had = (item[mine] || []).some((voter) => idOf(voter) === userId);
+  const rest = without(item[mine], userId);
+  return { ...item, [mine]: had ? rest : [...rest, userId], [other]: without(item[other], userId) };
 };
 
+/** A report as the pages show it. spot: [lat, lng], or nothing when it is not known; then metres is null. */
+export const readIncident = (item, userId, spot) => {
+  const [lng, lat] = item.location?.coordinates || [];
+  const at = Number.isFinite(lat) && Number.isFinite(lng) ? [lat, lng] : null;
+  const up = item.upvotes || [];
+  const down = item.downvotes || [];
+  const has = (list) => list.some((voter) => idOf(voter) === userId);
+  return {
+    ...item,
+    at,
+    level: getLevel(item.severity),
+    metres: at && spot ? metresBetween(spot, at) : null,
+    yes: up.length,
+    no: down.length,
+    myVote: has(up) ? 'up' : has(down) ? 'down' : null,
+    isConfirmed: Boolean(item.isVerified) || up.length >= CONFIRMED_BY,
+    isMine: Boolean(userId) && idOf(item.reportedBy) === userId,
+  };
+};
+
+export const FILTERS = {
+  all: { label: 'All', test: () => true },
+  high: { label: 'Serious', test: (item) => item.level === 'high' },
+  near: { label: 'Within 5 km', test: (item) => item.metres !== null && item.metres <= NEAR_METRES },
+  confirmed: { label: 'Confirmed', test: (item) => item.isConfirmed },
+  mine: { label: 'Mine', test: (item) => item.isMine },
+};
+
+/**
+ * Danger reports, nearest first. Without a location the newest come first and metres is null: a guessed
+ * position would show wrong distances and hide real dangers.
+ * status: 'loading' | 'ready' | 'failed'. vote, create, update and remove throw when they fail.
+ */
 export const useIncidents = () => {
-  const auth = useContext(AuthContext);
-  const currentUser = auth?.user;
-  const [incidents, setIncidents] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [activeFilter, setActiveFilter] = useState('All');
-  const [userLocation, setUserLocation] = useState({ lat: null, lng: null });
-  const [isLocationLoading, setIsLocationLoading] = useState(true);
+  const { user } = useContext(AuthContext);
+  const userId = idOf(user);
+  const { position, area, locationStatus, askForLocation } = useNearby({ withDangers: false });
+  const [raw, setRaw] = useState([]);
+  const [status, setStatus] = useState('loading');
+  const [text, setText] = useState('');
+  const [filter, setFilter] = useState('all');
+  const [now, setNow] = useState(Date.now);
+  const [spot, setSpot] = useState(null);
+  const [isWaiting, setIsWaiting] = useState(true);
 
-  // Fetch live phone GPS coordinates
-  const requestLocation = useCallback((onSuccess) => {
-    if ('geolocation' in navigator) {
-      setIsLocationLoading(true);
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const lat = pos.coords.latitude;
-          const lng = pos.coords.longitude;
-          setUserLocation({ lat, lng });
-          setIsLocationLoading(false);
-          if (onSuccess) onSuccess(lat, lng);
-        },
-        (err) => {
-          console.warn('[GPS Geolocation] Defaulting to Dhaka center:', err.message);
-          const fallbackLat = 23.8103;
-          const fallbackLng = 90.4125;
-          setUserLocation({ lat: fallbackLat, lng: fallbackLng });
-          setIsLocationLoading(false);
-          if (onSuccess) onSuccess(fallbackLat, fallbackLng);
-        },
-        { enableHighAccuracy: true, timeout: 10000 }
-      );
-    } else {
-      const fallbackLat = 23.8103;
-      const fallbackLng = 90.4125;
-      setUserLocation({ lat: fallbackLat, lng: fallbackLng });
-      setIsLocationLoading(false);
-      if (onSuccess) onSuccess(fallbackLat, fallbackLng);
-    }
+  useEffect(() => {
+    if (position && (!spot || metresBetween(position, spot) >= STEP_METRES)) setSpot(position);
+  }, [position, spot]);
+
+  // A short wait for the location, so the list does not change order right after it appears.
+  useEffect(() => {
+    const timer = setTimeout(() => setIsWaiting(false), LOCATION_WAIT);
+    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
-    requestLocation();
-  }, [requestLocation]);
+    const timer = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
-  const fetchIncidents = useCallback(async () => {
+  const load = useCallback(async () => {
+    setStatus('loading');
     try {
-      setLoading(true);
-      setError(null);
       const data = await incidentApi.getAllIncidents();
-      setIncidents(Array.isArray(data) ? data : []);
-    } catch (err) {
-      console.error('Failed to load incidents:', err);
-      setError(err.response?.data?.message || 'Failed to load danger feed incidents.');
-    } finally {
-      setLoading(false);
+      setRaw(Array.isArray(data) ? data : []);
+      setNow(Date.now());
+      setStatus('ready');
+    } catch (error) {
+      console.error('Could not load dangers:', error);
+      setStatus('failed');
     }
   }, []);
 
   useEffect(() => {
-    fetchIncidents();
-  }, [fetchIncidents]);
+    load();
+  }, [load]);
 
-  const handleVote = async (id, voteType) => {
+  const replace = (id, change) => setRaw((list) => list.map((item) => (item._id === id ? change(item) : item)));
+
+  // Shown at once and taken back if it fails.
+  // One at a time for each report, or a quick second tap would undo the first.
+  const voting = useRef(new Set());
+  const vote = async (id, type) => {
+    if (voting.current.has(id)) return;
+    voting.current.add(id);
+    const { upvotes, downvotes } = raw.find((item) => item._id === id);
+    const [mine, other] = type === 'up' ? ['upvotes', 'downvotes'] : ['downvotes', 'upvotes'];
+    replace(id, (item) => withAnswer(item, mine, other, userId));
     try {
-      const updatedIncident = await incidentApi.voteIncident(id, voteType);
-      setIncidents((prev) =>
-        prev.map((inc) => (inc._id === id ? updatedIncident : inc))
-      );
-    } catch (err) {
-      console.error('Vote failed:', err);
+      const saved = await incidentApi.voteIncident(id, type);
+      replace(id, () => saved);
+    } catch (error) {
+      replace(id, (item) => ({ ...item, upvotes, downvotes }));
+      throw error;
+    } finally {
+      voting.current.delete(id);
     }
   };
 
-  const handleUpvote = (id) => handleVote(id, 'up');
-
-  const createIncident = async (incidentData) => {
-    const activeLat = userLocation.lat || 23.8103;
-    const activeLng = userLocation.lng || 90.4125;
-    const payload = {
-      ...incidentData,
-      latitude: typeof incidentData.latitude === 'number' ? incidentData.latitude : activeLat,
-      longitude: typeof incidentData.longitude === 'number' ? incidentData.longitude : activeLng,
-    };
-    const newIncident = await incidentApi.createIncident(payload);
-    setIncidents((prev) => [newIncident, ...prev]);
-    return newIncident;
+  const create = async (fields) => {
+    const saved = await incidentApi.createIncident(fields);
+    setNow(Date.now());
+    setRaw((list) => [saved, ...list]);
   };
 
-  const updateIncident = async (id, updateData) => {
-    try {
-      const updatedIncident = await incidentApi.updateIncident(id, updateData);
-      setIncidents((prev) =>
-        prev.map((inc) => (inc._id === id ? updatedIncident : inc))
-      );
-      return updatedIncident;
-    } catch (err) {
-      console.error('Update incident failed:', err);
-      throw err;
-    }
+  const update = async (id, fields) => {
+    const saved = await incidentApi.updateIncident(id, fields);
+    replace(id, () => saved);
   };
 
-  const deleteIncident = async (id) => {
-    try {
-      await incidentApi.deleteIncident(id);
-      setIncidents((prev) => prev.filter((inc) => inc._id !== id));
-    } catch (err) {
-      console.error('Delete incident failed:', err);
-      throw err;
-    }
+  const forget = (id) => setRaw((list) => list.filter((item) => item._id !== id));
+  const remove = async (id) => {
+    await incidentApi.deleteIncident(id);
+    forget(id);
   };
 
-  // Map incidents with calculated live distance from user real GPS
-  const activeUserLat = userLocation.lat || 23.8103;
-  const activeUserLng = userLocation.lng || 90.4125;
+  const all = useMemo(
+    () =>
+      raw
+        .filter((item) => item && !(new Date(item.expiresAt) < now))
+        .map((item) => readIncident(item, userId, spot))
+        .sort((a, b) => (a.metres ?? Infinity) - (b.metres ?? Infinity) || new Date(b.createdAt) - new Date(a.createdAt)),
+    [raw, spot, now, userId]
+  );
 
-  const processedIncidents = incidents.map((item) => {
-    const coords = item.location?.coordinates;
-    const incLng = coords?.[0] || 90.4125;
-    const incLat = coords?.[1] || 23.8103;
-    const distKm = calculateDistanceKm(activeUserLat, activeUserLng, incLat, incLng);
-    const distText = distKm < 1 ? `${Math.round(distKm * 1000)} m` : `${distKm.toFixed(1)} km`;
-    return {
-      ...item,
-      distanceKm: distKm,
-      distanceText: distText,
-    };
-  });
-
-  const filteredIncidents = processedIncidents.filter((item) => {
-    if (!item) return false;
-    const title = (item.title || '').toLowerCase();
-    const description = (item.description || '').toLowerCase();
-    const locationName = (item.locationName || '').toLowerCase();
-    const query = (searchQuery || '').toLowerCase();
-
-    const matchesSearch =
-      title.includes(query) ||
-      description.includes(query) ||
-      locationName.includes(query);
-
-    if (activeFilter === 'My Reports' || activeFilter === 'My Posts') {
-      const currentUserId = currentUser?._id;
-      const reportedById = typeof item.reportedBy === 'object' ? item.reportedBy?._id : item.reportedBy;
-      return matchesSearch && Boolean(currentUserId && reportedById && String(reportedById) === String(currentUserId));
-    }
-    if (activeFilter === 'Verified') return matchesSearch && Boolean(item.isVerified);
-    if (activeFilter === 'High Alert') return matchesSearch && item.severity === 'High Alert';
-    if (activeFilter === '5km Radius') return matchesSearch && item.distanceKm <= 5;
-    if (activeFilter === '20km Radius') return matchesSearch && item.distanceKm <= 20;
-    return matchesSearch;
-  });
-
-  // Sort incidents serially by distance (nearest hazards first)
-  const sortedIncidents = [...filteredIncidents].sort(
-    (a, b) => (a.distanceKm || 0) - (b.distanceKm || 0)
+  const wanted = text.trim().toLowerCase();
+  const shown = all.filter(
+    (item) => FILTERS[filter].test(item) && `${item.title} ${item.locationName} ${item.description || ''}`.toLowerCase().includes(wanted)
   );
 
   return {
-    incidents: sortedIncidents,
-    rawIncidents: incidents,
-    loading,
-    error,
-    searchQuery,
-    setSearchQuery,
-    activeFilter,
-    setActiveFilter,
-    userLocation,
-    isLocationLoading,
-    requestLocation,
-    refreshIncidents: fetchIncidents,
-    handleVote,
-    handleUpvote,
-    createIncident,
-    updateIncident,
-    deleteIncident,
+    all, shown, now, text, setText, filter, setFilter, load, vote, create, update, remove, forget,
+    status: status === 'ready' && locationStatus === 'waiting' && isWaiting ? 'loading' : status,
+    position: spot,
+    area,
+    locationStatus,
+    askForLocation,
   };
 };
 

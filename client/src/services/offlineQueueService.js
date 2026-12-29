@@ -1,89 +1,55 @@
 import tripApi from '../api/tripApi';
 import { getAllQueuedPoints, removeQueuedPoints } from '../utils/offlineLocationQueueDb';
 
-// Cap each batch request at 500 points so a very long offline stretch (e.g. a long
-// tunnel or a rural gap) doesn't try to upload one arbitrarily large payload.
+// A long time without signal is sent in parts.
 const CHUNK_SIZE = 500;
+// The server does not know this ride, it belongs to another account, or the points are broken. Trying again never helps.
+const NEVER = [400, 403, 404];
 
 let isFlushing = false;
-let autoFlushInitialized = false;
+let isReady = false;
 
-const chunkArray = (arr, size) => {
-  const chunks = [];
-  for (let i = 0; i < arr.length; i += size) {
-    chunks.push(arr.slice(i, i + size));
+/** Sends the saved points of one ride. Returns false when there is no point in trying the next ride now. */
+const sendRide = async (tripId, points) => {
+  const ordered = [...points].sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+  for (let start = 0; start < ordered.length; start += CHUNK_SIZE) {
+    const chunk = ordered.slice(start, start + CHUNK_SIZE);
+    try {
+      await tripApi.sendCoordinateBatch(
+        tripId,
+        chunk.map(({ lat, lng, timestamp, trackingMode }) => ({ lat, lng, timestamp, trackingMode }))
+      );
+    } catch (error) {
+      const status = error.response?.status;
+      // No network, or signed out: keep everything for later.
+      if (!status || status === 401) return false;
+      // Another problem of this ride must not hold up the others.
+      if (!NEVER.includes(status)) return true;
+    }
+    await removeQueuedPoints(chunk.map(({ id }) => id));
   }
-  return chunks;
+  return true;
 };
 
-// Flushes the whole IndexedDB queue in ordered, per-trip batches. Points only leave
-// IndexedDB once the server confirms a batch (HTTP 200/201) - if a batch fails (e.g.
-// the connection drops again mid-upload), that batch and everything after it stays
-// queued for the next retry so nothing is lost.
+/** Sends the locations that were saved without signal, ride by ride. A point is deleted only after the answer. */
 export const flushOfflineQueue = async () => {
-  if (isFlushing) {
-    console.log('[Offline Queue] Flush already in progress - skipping duplicate trigger.');
-    return;
-  }
-
+  if (isFlushing) return;
   isFlushing = true;
-  console.log('[Offline Queue] Flush started...');
-
   try {
-    const points = await getAllQueuedPoints();
-    if (points.length === 0) {
-      console.log('[Offline Queue] Nothing to flush - queue is empty.');
-      return;
+    const rides = new Map();
+    for (const point of await getAllQueuedPoints()) {
+      rides.set(point.tripId, [...(rides.get(point.tripId) || []), point]);
     }
-
-    const byTrip = new Map();
-    for (const point of points) {
-      if (!byTrip.has(point.tripId)) byTrip.set(point.tripId, []);
-      byTrip.get(point.tripId).push(point);
-    }
-
-    for (const [tripId, tripPoints] of byTrip.entries()) {
-      // Tagged to whichever tripId the point was captured under - still flushes
-      // correctly even if that trip has since completed while we were offline.
-      const ordered = [...tripPoints].sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-      const chunks = chunkArray(ordered, CHUNK_SIZE);
-
-      for (const chunk of chunks) {
-        try {
-          await tripApi.sendCoordinateBatch(
-            tripId,
-            chunk.map(({ lat, lng, timestamp, trackingMode }) => ({ lat, lng, timestamp, trackingMode }))
-          );
-          await removeQueuedPoints(chunk.map((p) => p.id));
-          console.log(`[Offline Queue] Flush succeeded: ${chunk.length} point(s) uploaded for trip ${tripId}.`);
-        } catch (err) {
-          console.error(
-            `[Offline Queue] Flush FAILED for trip ${tripId} (${chunk.length} point(s) kept queued for retry):`,
-            err.message || err
-          );
-          return; // stop here - remaining points stay in IndexedDB for the next 'online' event
-        }
-      }
-    }
+    for (const [tripId, points] of rides) if (!(await sendRide(tripId, points))) return;
   } finally {
     isFlushing = false;
   }
 };
 
-// Registers a single global 'online' listener and performs one startup check. Covers
-// "app fully closed while offline, reopened after connectivity returns": on the next
-// load, if the queue is non-empty and we're already online, flush immediately instead
-// of waiting for another 'online' transition that may never fire.
+/** Sends when the network is back, and once now for an app that was closed without signal. */
 export const initOfflineQueueAutoFlush = () => {
-  if (autoFlushInitialized) return;
-  autoFlushInitialized = true;
-
-  window.addEventListener('online', () => {
-    console.log('[Offline Queue] Browser back ONLINE - auto-flushing queued location points.');
-    flushOfflineQueue();
-  });
-
-  if (navigator.onLine) {
-    flushOfflineQueue();
-  }
+  if (isReady) return;
+  isReady = true;
+  window.addEventListener('online', flushOfflineQueue);
+  if (navigator.onLine) flushOfflineQueue();
 };

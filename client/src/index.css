@@ -1,279 +1,179 @@
+@import './styles/tokens.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --brand-primary: #E11D48;
-  --brand-primary-hover: #BE123C;
-  --brand-primary-soft: rgba(225, 29, 72, 0.08);
-  --navy: #0F172A;
-  --navy-soft: #1E293B;
-  --safe: #10B981;
-  --safe-soft: rgba(16, 185, 129, 0.1);
-  --danger: #DC2626;
-  --danger-soft: rgba(220, 38, 38, 0.1);
-  --warning: #F59E0B;
-  --warning-soft: rgba(245, 158, 11, 0.1);
-  --surface: #FFFFFF;
-  --surface-elevated: #FFFFFF;
-  --surface-glass: rgba(255, 255, 255, 0.85);
-  --border-subtle: rgba(226, 232, 240, 0.9);
-  --text-primary: #0F172A;
-  --text-secondary: #475569;
-  --text-muted: #94A3B8;
+.theme-changing,
+.theme-changing * {
+  transition: none !important;
 }
 
 @layer base {
   body {
-    background-color: #F6F8FC;
-    color: #0F172A;
-    font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    -webkit-font-smoothing: antialiased;
+    @apply bg-page font-sans text-ink antialiased;
     overflow-x: hidden;
+    /* Jakarta has a narrow space, and it also stands between Bangla words. */
+    word-spacing: 0.06em;
+  }
+
+  :focus-visible {
+    outline: 3px solid rgb(var(--c-primary));
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: rgb(var(--c-primary) / 0.2);
   }
 }
 
-/* Ambient Canvas Background: Desaturated slate-off-white (#F4F6F9) with faint dot grid and radial glow */
-.bg-reference-ambient {
-  background-color: #F4F6F9;
-  background-image:
-    /* Faint high-key geometric dot-grid texture */
-    radial-gradient(circle at 24px 24px, rgba(15, 23, 42, 0.06) 1.5px, transparent 2px),
-    /* Faint ambient radial glow */
-    radial-gradient(ellipse 70% 55% at 90% 10%, rgba(225, 29, 72, 0.06) 0%, transparent 65%),
-    radial-gradient(ellipse 60% 50% at 10% 90%, rgba(15, 23, 42, 0.03) 0%, transparent 60%);
-  background-size: 28px 28px, auto, auto;
-  background-repeat: repeat, no-repeat, no-repeat;
-  background-position: 0 0, 0 0, 0 0;
-}
+/* Materials. Values are in styles/tokens.css, rules in DESIGN.md. */
 
-/* Quiet layered canvas that lets translucent sections and cards read as separate surfaces. */
-.dashboard-surface {
-  background-color: #eef3f7;
-  background-image:
-    radial-gradient(ellipse 65% 40% at 8% 0%, rgba(255, 255, 255, 0.9) 0%, transparent 70%),
-    radial-gradient(ellipse 55% 45% at 100% 18%, rgba(225, 29, 72, 0.045) 0%, transparent 72%),
-    linear-gradient(145deg, rgba(255, 255, 255, 0.2), rgba(226, 232, 240, 0.34));
-  background-attachment: local;
-}
-
-/* Floating App Shell with pronounced diffuse drop-shadow (box-shadow: 0 10px 40px rgba(0,0,0,0.08)) */
-.floating-app-shell {
-  background: #FFFFFF;
-  border: 1px solid rgba(226, 232, 240, 0.85);
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.02);
-}
-
-/* Distinct Bento Glassmorphic Container Group with frosted structure and soft depth */
-.bento-container {
-  background: rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(16px) saturate(180%);
-  -webkit-backdrop-filter: blur(16px) saturate(180%);
-  border: 1px solid rgba(226, 232, 240, 0.85);
-  border-radius: 24px;
-  box-shadow: 0 12px 34px -8px rgba(15, 23, 42, 0.12), 0 2px 8px -3px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-}
-
-/* Glassmorphism Bento Card Styles with high depth and subtle specular glow */
-.glass-card {
-  background: rgba(255, 255, 255, 0.76);
-  backdrop-filter: blur(16px) saturate(180%);
-  -webkit-backdrop-filter: blur(16px) saturate(180%);
-  border: 1px solid rgba(226, 232, 240, 0.9);
-  box-shadow: 0 12px 30px -7px rgba(15, 23, 42, 0.13), 0 3px 8px -3px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.72);
-  border-radius: 22px;
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.glass-card:hover {
-  background: rgba(255, 255, 255, 0.96);
-  border-color: rgba(203, 213, 225, 0.9);
-  box-shadow: 0 16px 40px -8px rgba(15, 23, 42, 0.07), 0 4px 12px -2px rgba(225, 29, 72, 0.03);
-  transform: translateY(-2px);
-}
-
-/* Pill button with glossy glass-finish overlay */
-.btn-glossy {
+/* Dhaka-like street lines, drawn in the text colour of the element. One small inline picture, no request. */
+.streets {
   position: relative;
-  overflow: hidden;
-  border-radius: 9999px;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  isolation: isolate;
 }
 
-.btn-glossy::after {
+.streets::before {
   content: '';
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 50%;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.02) 100%);
-  border-radius: 9999px 9999px 0 0;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: var(--streets, 0.045);
   pointer-events: none;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='280' height='280' fill='none' stroke='black'%3E%3Cg stroke-width='7'%3E%3Cpath d='M0 84C50 70 92 104 140 88S224 66 280 84'/%3E%3Cpath d='M96 0C110 60 78 120 104 172S88 240 96 280'/%3E%3C/g%3E%3Cg stroke-width='3'%3E%3Cpath d='M0 196C60 210 120 186 176 204S250 188 280 196'/%3E%3Cpath d='M214 0C204 70 232 130 212 190S220 250 214 280'/%3E%3Cpath d='M0 140L98 134'/%3E%3Cpath d='M108 176L212 160'/%3E%3Cpath d='M36 78L30 200'/%3E%3Cpath d='M150 88L156 200'/%3E%3C/g%3E%3Cg stroke-width='1.5'%3E%3Cpath d='M0 30L280 36'/%3E%3Cpath d='M0 252L280 246'/%3E%3Cpath d='M66 0L62 280'/%3E%3Cpath d='M180 0L184 280'/%3E%3Cpath d='M250 0L246 280'/%3E%3Cpath d='M104 116L214 122'/%3E%3Cpath d='M218 146L280 140'/%3E%3Cpath d='M0 140L0 140M280 140L214 158'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 280px;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='280' height='280' fill='none' stroke='black'%3E%3Cg stroke-width='7'%3E%3Cpath d='M0 84C50 70 92 104 140 88S224 66 280 84'/%3E%3Cpath d='M96 0C110 60 78 120 104 172S88 240 96 280'/%3E%3C/g%3E%3Cg stroke-width='3'%3E%3Cpath d='M0 196C60 210 120 186 176 204S250 188 280 196'/%3E%3Cpath d='M214 0C204 70 232 130 212 190S220 250 214 280'/%3E%3Cpath d='M0 140L98 134'/%3E%3Cpath d='M108 176L212 160'/%3E%3Cpath d='M36 78L30 200'/%3E%3Cpath d='M150 88L156 200'/%3E%3C/g%3E%3Cg stroke-width='1.5'%3E%3Cpath d='M0 30L280 36'/%3E%3Cpath d='M0 252L280 246'/%3E%3Cpath d='M66 0L62 280'/%3E%3Cpath d='M180 0L184 280'/%3E%3Cpath d='M250 0L246 280'/%3E%3Cpath d='M104 116L214 122'/%3E%3Cpath d='M218 146L280 140'/%3E%3Cpath d='M0 140L0 140M280 140L214 158'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 280px;
 }
 
-.btn-glossy:hover {
-  filter: brightness(1.05);
-  box-shadow: 0 8px 24px -4px rgba(225, 29, 72, 0.35);
-  transform: translateY(-1px);
+/* The blue ground of the one most important card on a page. Light falls in from the top right. */
+.surface-deep {
+  --streets: 0.09;
+  color: rgb(var(--c-on-deep));
+  background:
+    radial-gradient(110% 130% at 100% 0%, rgb(255 255 255 / 0.1), transparent 55%),
+    linear-gradient(200deg, rgb(var(--c-deep)) 35%, rgb(var(--c-deep-low)));
 }
 
-.btn-glossy:active {
-  transform: translateY(0.5px) scale(0.98);
+/* A page with its own fixed button (data-foot) brings its own fade. */
+main:has([data-foot]) + .page-fade {
+  display: none;
 }
 
-/* Reference Card Style: 18-22px radius, subtle border, airy whitespace, micro elevation */
-.reference-card {
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border-radius: 22px;
-  border: 1px solid rgba(238, 242, 246, 0.95);
-  box-shadow: 0 4px 20px -4px rgba(15, 23, 42, 0.04), 0 1px 3px 0 rgba(15, 23, 42, 0.02);
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+/* The page itself is not one flat colour. */
+.page-light {
+  background: radial-gradient(80% 45% at 95% 0%, rgb(var(--c-primary) / 0.13), transparent 70%), rgb(var(--c-page));
 }
 
-.reference-card:hover {
-  box-shadow: 0 12px 32px -8px rgba(15, 23, 42, 0.07), 0 2px 8px -2px rgba(225, 29, 72, 0.03);
-  border-color: rgba(226, 232, 240, 1);
-  transform: translateY(-1.5px);
+/* Only for things that float over the map. Solid where blur is missing or not wanted. */
+.glass {
+  background: rgb(var(--c-surface));
 }
 
-/* Horizontal Marquee Fade Mask for auto-moving loops */
-.marquee-fade-mask {
-  mask-image: linear-gradient(to right, transparent, black 6%, black 94%, transparent);
-  -webkit-mask-image: linear-gradient(to right, transparent, black 6%, black 94%, transparent);
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass {
+    background: rgb(var(--c-surface) / var(--glass));
+    -webkit-backdrop-filter: blur(14px) saturate(1.5);
+    backdrop-filter: blur(14px) saturate(1.5);
+  }
 }
 
-@keyframes quick-actions-drift {
-  from { transform: translateX(0); }
-  to { transform: translateX(calc(-50% - 0.4375rem)); }
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: rgb(var(--c-surface));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
-.animate-quick-actions {
-  animation: quick-actions-drift 42s linear infinite;
+/* Filled buttons and icon tiles: light from above. */
+.sheen {
+  background-image: linear-gradient(var(--sheen), transparent);
 }
 
-.animate-quick-actions:hover,
-.animate-quick-actions:focus-within {
-  animation-play-state: paused;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .animate-quick-actions { animation-play-state: paused; }
-}
-
-/* Glassmorphism Header & Footer Utilities */
-.glass-header {
-  background: rgba(255, 255, 255, 0.92) !important;
-  backdrop-filter: blur(12px) !important;
-  -webkit-backdrop-filter: blur(12px) !important;
-  border-bottom: 1px solid #EEF2F6 !important;
-}
-
-.glass-footer {
-  background: #FFFFFF !important;
-  border-top: 1px solid #EEF2F6 !important;
-}
-
-/* Keep fixed mobile navigation clear of page content and device safe areas. */
-.mobile-bottom-nav {
-  bottom: max(0.75rem, env(safe-area-inset-bottom));
-}
-
-/* Mobile bottom dock clearance: guarantee all page content and buttons scroll fully clear of the floating dock */
-@media (max-width: 767px) {
-  .app-main-content {
-    padding-bottom: calc(7.5rem + env(safe-area-inset-bottom, 0px)) !important;
+/* Content arrives in reading order, once. Never used on SOS or unsafe screens. */
+@media (prefers-reduced-motion: no-preference) {
+  .arrive > * {
+    animation: rise var(--time-glide) var(--ease-out) backwards;
   }
 
-  .page-bottom-clearance {
-    padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px)) !important;
+  .arrive > :nth-child(2) {
+    animation-delay: 50ms;
   }
+
+  .arrive > :nth-child(n + 3) {
+    animation-delay: 100ms;
+  }
+
+  /* The path needs pathLength="1". */
+  .draw-route {
+    animation: draw-route 900ms var(--ease-glide) backwards;
+  }
+
+  .ring-out::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 9999px;
+    background: rgb(var(--c-primary));
+    animation: ring-out 2.4s ease-out infinite;
+  }
+}
+
+@keyframes draw-route {
+  from {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+  }
+
+  to {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes ring-out {
+  from {
+    opacity: 0.45;
+  }
+
+  70%,
+  to {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}
+
+/* Entrances for dialogs, sheets and messages. */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(1rem);
+  }
+}
+
+.animate-rise {
+  animation: rise var(--time-move) var(--ease-out);
+}
+
+@keyframes wait {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.animate-wait {
+  animation: wait 1.6s ease-in-out infinite;
 }
 
 @media (max-width: 639px) {
-  .mobile-page-header {
-    gap: 0.75rem !important;
-    padding-bottom: 0.75rem !important;
-  }
-
-  .mobile-page-header h1 {
-    font-size: 1.45rem !important;
-    line-height: 1.15 !important;
-  }
-
-  .mobile-page-header .page-header-kicker {
-    font-size: 10px !important;
-    padding: 2px 8px !important;
-  }
-
-  .mobile-page-header > div > p,
-  .mobile-page-header > p {
-    font-size: 12px !important;
-    line-height: 1.4 !important;
-    margin-top: 2px !important;
-  }
-
-  .mobile-bottom-nav {
-    left: max(0.75rem, env(safe-area-inset-left));
-    right: max(0.75rem, env(safe-area-inset-right));
-  }
-
   button,
   a {
     max-width: 100%;
   }
-}
-
-/* Micro-interaction Utilities */
-.hover-lift {
-  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease;
-}
-
-.hover-lift:hover {
-  transform: translateY(-2px);
-}
-
-.press-tactile {
-  transition: transform 0.1s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.press-tactile:active {
-  transform: scale(0.98);
-}
-
-/* Radar Beacon Halo for Live Safety States */
-@keyframes radar-beacon-safe {
-  0% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45);
-  }
-  70% {
-    box-shadow: 0 0 0 9px rgba(16, 185, 129, 0);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
-  }
-}
-
-@keyframes radar-beacon-danger {
-  0% {
-    box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.55);
-  }
-  70% {
-    box-shadow: 0 0 0 12px rgba(225, 29, 72, 0);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(225, 29, 72, 0);
-  }
-}
-
-.radar-safe {
-  animation: radar-beacon-safe 2.2s infinite cubic-bezier(0.25, 0, 0.2, 1);
-}
-
-.radar-danger {
-  animation: radar-beacon-danger 1.5s infinite cubic-bezier(0.25, 0, 0.2, 1);
 }
 
 /* Reduced Motion Accessibility */
@@ -307,7 +207,11 @@
   background: #94A3B8;
 }
 
-/* Custom Leaflet Map Container styling */
+/* Quiet map, so our own pins and route stand out. Put it on the TileLayer only. */
+.map-tiles {
+  filter: var(--map-tiles);
+}
+
 .leaflet-container {
   width: 100%;
   height: 100%;
@@ -315,203 +219,15 @@
   z-index: 10;
 }
 
-/* Custom Professional Leaflet Popups */
-.custom-leaflet-popup .leaflet-popup-content-wrapper {
-  background: #FFFFFF;
-  border-radius: 0.75rem;
-  border: 1px solid #E2E8F0;
-  box-shadow: 0 10px 15px -3px rgba(15, 23, 42, 0.08), 0 4px 6px -4px rgba(15, 23, 42, 0.04);
-  padding: 0;
-  overflow: hidden;
-}
-
-.custom-leaflet-popup .leaflet-popup-content {
-  margin: 0;
-  width: 260px !important;
-}
-
-.custom-leaflet-popup .leaflet-popup-tip {
-  background: #FFFFFF;
-  box-shadow: 0 4px 6px -1px rgba(15, 23, 42, 0.06);
-}
-
-/* Leaflet Popup Link Button Overrides */
-.custom-leaflet-popup a.popup-btn,
-.custom-leaflet-popup a.popup-btn:visited,
-.custom-leaflet-popup a.popup-btn:active {
-  color: #FFFFFF !important;
-  text-decoration: none !important;
-}
-
-.custom-leaflet-popup a.popup-btn:hover {
-  color: #FFFFFF !important;
-  background-color: #0F172A !important;
-  text-decoration: none !important;
-}
-
-/* Background Texture Utilities - Neutral Slate */
-.bg-app-texture {
-  background-color: #F8FAFC;
-}
-
-.bg-grid-texture {
-  background-size: 32px 32px;
-  background-image:
-    linear-gradient(to right, rgba(15, 23, 42, 0.03) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(15, 23, 42, 0.03) 1px, transparent 1px);
-}
-
-.bg-dots-texture {
-  background-image: radial-gradient(rgba(15, 23, 42, 0.05) 1.5px, transparent 1.5px);
-  background-size: 24px 24px;
-}
-
-/* Marquee Infinite Smooth Animations */
-@keyframes marquee-scroll {
-  0% {
-    transform: translateX(0%);
-  }
-  100% {
-    transform: translateX(-50%);
-  }
-}
-
-@keyframes marquee-scroll-reverse {
-  0% {
-    transform: translateX(-50%);
-  }
-  100% {
-    transform: translateX(0%);
-  }
-}
-
-.animate-marquee-slow {
-  animation: marquee-scroll 35s linear infinite;
-}
-
-.animate-marquee-slow-reverse {
-  animation: marquee-scroll-reverse 35s linear infinite;
-}
-
-.pause-on-hover:hover {
-  animation-play-state: paused;
-}
-
-/* Pulse & Floating animations */
-@keyframes pulse-ring {
-  0% {
-    transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(224, 83, 112, 0.7);
-  }
-
-  70% {
-    transform: scale(1);
-    box-shadow: 0 0 0 10px rgba(224, 83, 112, 0);
-  }
-
-  100% {
-    transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(224, 83, 112, 0);
-  }
-}
-
-@keyframes float-slow {
-  0%,
-  100% {
-    transform: translateY(0px) rotate(0deg);
-  }
-
-  50% {
-    transform: translateY(-8px) rotate(0.5deg);
-  }
-}
-
-.pulse-emergency {
-  animation: pulse-ring 2s infinite;
-}
-
-.animate-float {
-  animation: float-slow 6s ease-in-out infinite;
-}
-
-/* Clean Professional Button Transitions */
-.btn-shiny-effect {
-  transition: all 0.15s ease-in-out;
-}
-
-.btn-shiny-effect:hover {
-  filter: brightness(1.04);
-}
-
-.btn-shiny-effect:active {
-  transform: translateY(0.5px);
-}
-
-/* SMOOTH PAGE NAVIGATION TRANSITION KEYFRAMES */
 @keyframes page-enter {
-  0% {
+  from {
     opacity: 0;
-    transform: translateY(14px) scale(0.992);
-    filter: blur(2px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-    filter: blur(0px);
+    transform: translateY(8px);
   }
 }
 
+/* will-change keeps full-page overlays inside the page area, clear of the bar and SOS. */
 .animate-page-enter {
-  animation: page-enter 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: transform, opacity, filter;
-}
-
-@keyframes fade-up {
-  0% {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.animate-fade-up {
-  animation: fade-up 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-/* Scroll-triggered section reveal for mobile & desktop dashboard */
-.scroll-reveal {
-  opacity: 0;
-  transform: translateY(18px) scale(0.985);
-  transition:
-    opacity 0.55s cubic-bezier(0.16, 1, 0.3, 1),
-    transform 0.55s cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: opacity, transform;
-}
-
-.scroll-reveal.is-visible {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-}
-
-.scroll-reveal-delay-1 {
-  transition-delay: 60ms;
-}
-
-.scroll-reveal-delay-2 {
-  transition-delay: 120ms;
-}
-
-.scroll-reveal-delay-3 {
-  transition-delay: 180ms;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .scroll-reveal {
-    opacity: 1;
-    transform: none;
-    transition: none;
-  }
+  animation: page-enter var(--time-move) var(--ease-out);
+  will-change: transform, opacity;
 }

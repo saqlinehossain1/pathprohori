@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;padding:20px;display:grid;grid-template-columns:repeat(4,390px);gap:20px;background:#cfd8ea;width:max-content"><script>
+// Preview only: the real screens side by side. Sample data; nothing is sent.
+const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
+const until=async(t)=>{for(let i=0;i<120;i++){const v=t();if(v)return v;await wait(50)}};
+const show=async([s,q])=>{const f=document.createElement('iframe');f.style='width:390px;height:760px;border:0';f.src=`../app/app.html?offline&s=${s}&p=${q==='police'?'/live-danger-feed':'/'}`;document.body.append(f);await new Promise(r=>f.onload=r);const d=f.contentDocument;
+ const b=(t,root=d)=>[...root.querySelectorAll('button')].find(x=>x.offsetWidth&&(x.ariaLabel||x.textContent).includes(t));
+ if(q==='police')return (await until(()=>b('PDF for police'))).click();
+ (await until(()=>b('More'))).click();await wait(200);[...d.querySelectorAll('#more-menu button')].find(x=>/assistant|prohori/i.test(x.textContent))?.click();
+ const i=await until(()=>d.querySelector('[role=dialog] form input'));if(!q)return;
+ Object.getOwnPropertyDescriptor(f.contentWindow.HTMLInputElement.prototype,'value').set.call(i,q);i.dispatchEvent(new f.contentWindow.Event('input',{bubbles:true}));await wait(100);b('Send',d.querySelector('[role=dialog]')).click()};
+[['idle',''],['idle','Is there a safer way from Farmgate to Dhanmondi at night?'],['idle','A man is following me since the bus stop'],['operator','police'],['long','রাতে সিএনজিতে উঠলে কী কী খেয়াল রাখব?'],['lost','Which road is better?'],['lost','আমার ভয় লাগছে'],['idle','What about Mirpur Road?']].forEach(show);
+</script>

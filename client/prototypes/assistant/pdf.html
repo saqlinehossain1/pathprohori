@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><body><pre id="o"></pre><script type="module">
+// Preview only: makes the police PDF from sample reports and writes it here as text, so it can be looked at.
+import { makePoliceReport } from '/src/services/lawEnforcementPdfService.js';
+await document.fonts.load('400 16px "Anek Bangla"', 'ক').catch(() => {});
+const item = (i, more) => ({ _id: `65f0c0ffee${i}`, title: 'Snatching', level: 'high', createdAt: Date.now() - i * 5e6, locationName: 'Farmgate, Dhaka', at: [23.7551, 90.3921], description: 'Sample report. Nobody sent this.', yes: 4, no: 1, imageUrl: '', ...more });
+const dangers = [item(1, { imageUrl: 'https://example.com/pictures/a-very-long-address-of-a-photo/that-goes-on-and-on/for-more-than-one-line/of-the-page/photo-0001.jpg' }),
+  item(2, { title: 'রাত দশটার পর ফুটওভার ব্রিজের নিচে কয়েকজন দাঁড়িয়ে থাকে', locationName: 'ধানমন্ডি ২৭', level: 'medium', description: 'তিন-চারজন ছেলে রাস্তার পাশে দাঁড়িয়ে থাকে আর মেয়েদের পিছু নেয়। “Police box” থেকে একটু দূরে।\nআজকেও দেখেছি।' }),
+  item(3, { at: null, locationName: '', title: '', description: 'x'.repeat(300) }), ...Array.from({ length: 4 }, (_, i) => item(i + 4, { level: 'low', description: 'Sample words that go on for a while. '.repeat(9) }))];
+document.getElementById('o').textContent = makePoliceReport({ dangers, madeBy: { name: 'Sample Operator', phone: '01700000000' }, withPhotos: true, choice: ['All areas', 'Any time', 'All levels'] }).output('datauristring').split('base64,')[1];
+document.title = 'done';
+</script>

@@ -1,0 +1,81 @@
+/* The one source for design values. Rules and measured contrast: DESIGN.md.
+   Colours are RGB channels so Tailwind can add opacity (bg-primary/90). */
+:root {
+  color-scheme: light;
+
+  --c-page: 237 242 252;
+  --c-surface: 255 255 255;
+  --c-tint: 226 235 254;
+  --c-ink: 15 23 48;
+  --c-muted: 76 88 120;
+  --c-line: 212 221 240;
+  --c-edge: 108 122 158;
+  --c-primary: 29 78 216;
+  --c-on-primary: 255 255 255;
+  --c-deep: 29 78 216;
+  --c-deep-low: 14 52 164;
+  --c-on-deep: 255 255 255;
+  --c-deep-muted: 230 237 255;
+  /* From the logo: petal, rose and wine. They mark people and places, never danger. */
+  --c-petal: 253 230 236;
+  --c-rose: 238 84 122;
+  --c-wine: 130 38 69;
+  --c-sos: 196 18 47;
+  --c-on-sos: 255 255 255;
+  --c-danger: 179 17 43;
+  --c-hazard: 242 176 30;
+  --c-on-hazard: 28 19 0;
+  --c-scrim: 8 14 34;
+
+  --radius-control: 1.125rem;
+  --radius-sheet: 1.75rem;
+
+  /* Blue-black, so shadows belong to the page and do not look like grey dirt. */
+  --shadow-raise: 0 1px 2px rgb(20 40 110 / 0.1), 0 6px 16px -6px rgb(20 40 110 / 0.18);
+  --shadow-float: 0 1px 3px rgb(20 40 110 / 0.14), 0 10px 28px -6px rgb(20 40 110 / 0.28);
+  --shadow-sheet: 0 -1px 2px rgb(20 40 110 / 0.06), 0 -14px 40px -10px rgb(20 40 110 / 0.3);
+  /* Light on the top edge of anything raised, and the soft shine on filled buttons. */
+  --edge-light: rgb(255 255 255 / 0.9);
+  --sheen: rgb(255 255 255 / 0.08);
+  --glass: 0.8;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --time-quick: 120ms;
+  --time-move: 220ms;
+  --ease-glide: cubic-bezier(0.2, 0, 0, 1);
+  --time-glide: 320ms;
+
+  --map-tiles: saturate(0.55) hue-rotate(-8deg) brightness(1.05);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --c-page: 10 14 26;
+  --c-surface: 20 27 46;
+  --c-tint: 36 47 76;
+  --c-ink: 238 242 252;
+  --c-muted: 172 185 212;
+  --c-line: 48 60 92;
+  --c-edge: 124 140 176;
+  --c-primary: 128 174 255;
+  --c-on-primary: 8 18 44;
+  --c-deep: 30 64 160;
+  --c-deep-low: 16 36 100;
+  /* From the logo: petal, rose and wine. They mark people and places, never danger. */
+  --c-petal: 66 28 46;
+  --c-rose: 245 130 158;
+  --c-wine: 255 196 212;
+  --c-sos: 211 32 61;
+  --c-danger: 255 138 152;
+  --c-scrim: 0 0 0;
+
+  --shadow-raise: 0 1px 2px rgb(0 0 0 / 0.4), 0 6px 16px -6px rgb(0 0 0 / 0.5);
+  --shadow-float: 0 1px 3px rgb(0 0 0 / 0.5), 0 10px 28px -6px rgb(0 0 0 / 0.7);
+  --shadow-sheet: 0 -14px 40px -10px rgb(0 0 0 / 0.7);
+  --edge-light: rgb(255 255 255 / 0.08);
+  --sheen: rgb(255 255 255 / 0.06);
+  --glass: 0.84;
+
+  --map-tiles: invert(1) hue-rotate(180deg) saturate(0.3) brightness(0.82) contrast(0.92);
+}

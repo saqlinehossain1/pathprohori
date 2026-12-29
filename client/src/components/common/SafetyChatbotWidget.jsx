@@ -1,294 +1,260 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import API from '../../api/axiosConfig';
-import {
-  X,
-  Send,
-  Loader2,
-  RotateCcw,
-  PhoneCall,
-  ShieldAlert,
-  Navigation,
-} from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import AssistantIcon from './AssistantIcon';
+import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
+import { ArrowUp, CarFront, ChevronDown, HeartHandshake, MapPinned, Moon, Phone, RotateCcw, Route, TriangleAlert, Users, WifiOff, X } from 'lucide-react';
+import { useAssistant } from '../../hooks/useAssistant';
+import { useDialog } from '../../hooks/useDialog';
+import { cn } from '../../utils/cn';
+import { isResponder } from '../layout/navigation';
+import SosButton from '../layout/SosButton';
 
-const SafetyBotIcon = ({ className = 'w-6 h-6' }) => (
-  <img
-    src="/your-prohori-chat-icon.png"
-    alt=""
-    className={`${className} object-contain brightness-0 invert`}
-    aria-hidden="true"
-  />
-);
+const PRESS = 'cursor-pointer transition-transform duration-quick ease-settle active:scale-[0.96]';
+const CARD = 'rounded-sheet bg-surface shadow-raise';
+const ACTION = cn('flex min-h-control min-w-0 items-center justify-center gap-2 rounded-control px-4 text-center font-bold', PRESS);
+const CHIP = cn('flex min-h-touch items-center gap-2 rounded-full bg-tint px-4 font-semibold text-primary', PRESS);
 
-const QUICK_PROMPTS = [
-  'Safer alternate route',
-  'I feel anxious right now',
-  'Hazards near me',
-  'Late-night CNG tips',
+const ASKS = [
+  // Without a ride nobody knows the way yet, so this one asks first.
+  { id: 'route', icon: Route, label: 'A safer way to go', question: 'What is a safer way for my ride?', reply: 'Where are you, and where do you want to go?' },
+  { id: 'near', icon: TriangleAlert, label: 'Dangers near me', question: 'What dangers are reported near me?' },
+  { id: 'night', icon: Moon, label: 'Tips for a CNG at night', question: 'Tips for taking a CNG at night' },
+  { id: 'calm', icon: HeartHandshake, label: 'I feel anxious', question: 'I feel anxious' },
 ];
 
-const INITIAL_MESSAGE = {
-  role: 'model',
-  text: "Hi, I'm Your Prohori. I'm here to listen without judgment and help you think through a safer next step. I'm an AI companion, not an emergency service—call 999 if you're in immediate danger.",
-  suggestedActions: [],
+const FAILURES = {
+  offline: 'You are offline. Your question is still here.',
+  unreachable: 'Your question did not get through. It is still here.',
+};
+const NOT_WORKING = 'Your Prohori cannot answer right now. The problem is on our side.';
+
+const Round = ({ icon: Icon, label, onClick }) => (
+  <button type="button" aria-label={label} onClick={onClick} className={cn('grid h-11 w-11 shrink-0 place-items-center rounded-full bg-surface shadow-raise', PRESS)}>
+    <Icon className="h-5 w-5" aria-hidden="true" />
+  </button>
+);
+
+const Call999 = ({ className, children = 'Call 999' }) => (
+  <a href="tel:999" className={cn(ACTION, className)}>
+    <Phone className="h-5 w-5 shrink-0" aria-hidden="true" />
+    {children}
+  </a>
+);
+
+/** Comes the moment someone writes about danger. It does not wait for the answer. */
+const DangerCard = ({ sosHint }) => (
+  <section role="alert" className="animate-rise rounded-sheet bg-sos p-5 text-sos-on shadow-float">
+    <h2 className="text-title leading-snug">In danger now?</h2>
+    <p className="pt-1">I am an AI and cannot send help. The police can.</p>
+    <Call999 className="mt-4 bg-surface text-danger" />
+    {sosHint && <p className="pt-3 text-small">{sosHint}</p>}
+  </section>
+);
+
+const Waiting = ({ isSlow }) => (
+  <p role="status" className="flex items-center gap-3 text-muted">
+    <span className="flex shrink-0 gap-1" aria-hidden="true">
+      {[0, 160, 320].map((delay) => <span key={delay} className="h-2 w-2 animate-pulse rounded-full bg-primary" style={{ animationDelay: `${delay}ms` }} />)}
+    </span>
+    {isSlow ? 'Still thinking. The connection may be slow.' : 'Thinking'}
+  </p>
+);
+
+const Failed = ({ exchange, onRetry }) => (
+  <div role="alert">
+    <p className="flex items-center gap-2 text-lead font-bold"><WifiOff className="h-5 w-5 shrink-0" aria-hidden="true" />No answer</p>
+    <p className="pt-1 text-muted">{FAILURES[exchange.failure] || NOT_WORKING}</p>
+    <div className="flex gap-3 pt-4">
+      <button type="button" onClick={onRetry} className={cn(ACTION, 'flex-1 bg-primary text-primary-on')}>Try again</button>
+      {!exchange.danger && <Call999 className="bg-tint text-danger"><span className="sr-only">Call </span>999</Call999>}
+    </div>
+  </div>
+);
+
+/** What can be done with an answer. In danger only the reports: this is no moment to fill in a ride. */
+const Actions = ({ exchange, onCall }) => {
+  const { actions, danger, about } = exchange;
+  const has = (name) => actions.includes(name);
+  const shown = [
+    about === 'calm' && <button key="call" type="button" onClick={onCall} className={CHIP}><Users className="h-5 w-5" aria-hidden="true" />Call someone</button>,
+    has('CALL_999') && !danger && <a key="999" href="tel:999" className={cn(CHIP, 'text-danger')}><Phone className="h-5 w-5" aria-hidden="true" />Call 999</a>,
+    (has('DANGER_FEED') || about === 'near') && about !== 'calm' && <Link key="dangers" to="/live-danger-feed" className={CHIP}><MapPinned className="h-5 w-5" aria-hidden="true" />See dangers</Link>,
+    has('LOG_RIDE') && !danger && about !== 'calm' && <Link key="ride" to="/log-journey" className={CHIP}><CarFront className="h-5 w-5" aria-hidden="true" />Start a ride</Link>,
+  ].filter(Boolean);
+  return shown.length > 0 && <div className="flex flex-wrap gap-2 pt-4">{shown}</div>;
 };
 
-export const SafetyChatbotWidget = () => {
-  const navigate = useNavigate();
+const Start = ({ onPick }) => (
+  <>
+    <section className="surface-deep streets overflow-hidden rounded-sheet p-5 shadow-float">
+      <h2 className="text-alert">What do you need?</h2>
+      <p className="pt-1 text-deep-muted">In danger? Do not write, call.</p>
+      <Call999 className="mt-4 w-fit border-2 border-surface bg-sos text-sos-on" />
+    </section>
+    <div className="grid grid-cols-2 gap-3">
+      {ASKS.map((item) => (
+        <button key={item.id} type="button" onClick={() => onPick(item)} className={cn(CARD, 'flex min-h-[132px] flex-col justify-between gap-3 p-4 text-left', PRESS)}>
+          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-tint text-primary"><item.icon className="h-6 w-6" aria-hidden="true" /></span>
+          <span className="font-bold leading-snug">{item.label}</span>
+        </button>
+      ))}
+    </div>
+  </>
+);
+
+const Earlier = ({ exchanges }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState([INITIAL_MESSAGE]);
-  const [input, setInput] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [coords, setCoords] = useState(null);
-  const messagesEndRef = useRef(null);
+  return (
+    <section>
+      <button type="button" aria-expanded={isOpen} onClick={() => setIsOpen(!isOpen)} className="flex min-h-touch cursor-pointer items-center gap-1 font-semibold text-primary">
+        Earlier answers ({exchanges.length})
+        <ChevronDown className={cn('h-5 w-5 transition-transform duration-quick', isOpen && 'rotate-180')} aria-hidden="true" />
+      </button>
+      {isOpen && (
+        <ul className={cn(CARD, 'mt-1 divide-y divide-line px-5')}>
+          {exchanges.map(({ id, question, answer }) => (
+            <li key={id} className="break-words py-4">
+              <p className="font-semibold">{question}</p>
+              <p className="whitespace-pre-wrap pt-1 text-muted">{answer || 'No answer'}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+};
 
-  useEffect(() => {
-    if (isOpen && 'geolocation' in navigator && !coords) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => setCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-        () => {},
-        { timeout: 4000, maximumAge: 60000 }
-      );
-    }
-  }, [isOpen, coords]);
-
-  useEffect(() => {
-    if (isOpen) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [messages, loading, isOpen]);
-
-  const sendMessage = async (textOverride) => {
-    const text = (textOverride ?? input).trim();
-    if (!text || loading) return;
-
-    const userMsg = { role: 'user', text };
-    const nextMessages = [...messages, userMsg];
-    setMessages(nextMessages);
-    if (!textOverride) setInput('');
-    setLoading(true);
-
-    try {
-      const historyPayload = nextMessages
-        .slice(1, -1)
-        .slice(-8)
-        .map((m) => ({ role: m.role, text: m.text }));
-
-      const { data } = await API.post('/chat', {
-        message: text,
-        history: historyPayload,
-        lat: coords?.lat ?? null,
-        lng: coords?.lng ?? null,
-      });
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'model',
-          text: data.reply,
-          suggestedActions: Array.isArray(data.suggestedActions) ? data.suggestedActions : [],
-        },
-      ]);
-    } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'model',
-          text:
-            err?.response?.data?.message ||
-            'Connection issue. If you feel unsafe right now, move to a well-lit area and use SOS or call 999.',
-          suggestedActions: ['CALL_999'],
-        },
-      ]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    sendMessage();
-  };
-
+/** One question and its answer, large. The danger card stands above it. */
+const Current = ({ exchange, headingRef, sosHint, wasInDanger, onRetry, onCall }) => {
+  const isDone = exchange.status === 'answered';
   return (
     <>
-      {/* Floating Chat Drawer */}
-      {isOpen && (
-        <div
-          role="dialog"
-          aria-label="Your Prohori safety companion"
-          className="fixed bottom-24 right-3 left-3 sm:left-auto sm:right-6 md:bottom-24 z-50 sm:w-[370px] max-h-[72dvh] flex flex-col rounded-3xl bg-white/95 backdrop-blur-2xl border border-slate-200/90 shadow-2xl overflow-hidden animate-fade-up"
-        >
-          {/* Header */}
-          <div className="px-4 py-3 bg-slate-950 text-white flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-rose-600/20 border border-rose-500/40 text-rose-400 flex items-center justify-center shrink-0">
-                <SafetyBotIcon className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="text-xs font-black tracking-tight font-display truncate">
-                  Your Prohori
-                </h3>
-                <p className="text-[10px] text-emerald-400 font-bold flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>Here with care</span>
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => setMessages([INITIAL_MESSAGE])}
-                title="Reset chat"
-                aria-label="Reset chat"
-                className="w-8 h-8 rounded-full hover:bg-white/10 text-slate-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsOpen(false)}
-                title="Close assistant"
-                aria-label="Close assistant"
-                className="w-8 h-8 rounded-full hover:bg-white/10 text-slate-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {exchange.danger && <DangerCard sosHint={sosHint} />}
+      {!exchange.danger && wasInDanger && <Call999 className="w-full bg-sos text-sos-on shadow-raise">Still in danger? Call 999</Call999>}
+      <section className={cn(CARD, 'overflow-hidden')}>
+        <h2 ref={headingRef} tabIndex={-1} className="break-words bg-tint px-5 py-4 font-semibold leading-snug outline-none">{exchange.question}</h2>
+        <div className="p-5">
+          {exchange.status === 'failed' && <Failed exchange={exchange} onRetry={onRetry} />}
+          {!isDone && exchange.status !== 'failed' && <Waiting isSlow={exchange.status === 'slow'} />}
+          <div aria-live="polite">
+            {isDone && <p className="whitespace-pre-wrap break-words text-lead font-medium leading-[1.55]">{exchange.answer}</p>}
+            {isDone && exchange.about === 'near' && exchange.placeUnknown && <p className="pt-3 text-small text-muted">Your location is off, so this may not be about where you are.</p>}
           </div>
-
-          {/* Messages */}
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-3 bg-[#EEF3F7]/70 custom-scrollbar">
-            {messages.map((msg, idx) => {
-              const isUser = msg.role === 'user';
-              return (
-                <div
-                  key={idx}
-                  className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} space-y-1.5`}
-                >
-                  <div
-                    className={`max-w-[85%] px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed whitespace-pre-wrap break-words shadow-2xs ${
-                      isUser
-                        ? 'bg-slate-900 text-white rounded-br-md font-medium'
-                        : 'bg-white text-slate-800 border border-slate-200/90 rounded-bl-md font-medium'
-                    }`}
-                  >
-                    {msg.text}
-                  </div>
-
-                  {/* Contextual 1-Tap Action Pills */}
-                  {!isUser && Array.isArray(msg.suggestedActions) && msg.suggestedActions.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {msg.suggestedActions.includes('CALL_999') && (
-                        <a
-                          href="tel:999"
-                          className="px-2.5 py-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center gap-1 shadow-xs"
-                        >
-                          <PhoneCall className="w-3 h-3" />
-                          <span>Call 999</span>
-                        </a>
-                      )}
-                      {msg.suggestedActions.includes('LOG_RIDE') && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsOpen(false);
-                            navigate('/log-journey');
-                          }}
-                          className="px-2.5 py-1 rounded-full bg-slate-900 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
-                        >
-                          <Navigation className="w-3 h-3 text-rose-400" />
-                          <span>Log Safe Ride</span>
-                        </button>
-                      )}
-                      {msg.suggestedActions.includes('DANGER_FEED') && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsOpen(false);
-                            navigate('/live-danger-feed');
-                          }}
-                          className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-800 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
-                        >
-                          <ShieldAlert className="w-3 h-3 text-rose-600" />
-                          <span>Danger Map</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-
-            {loading && (
-              <div className="flex items-start">
-                <div className="px-3.5 py-2.5 rounded-2xl rounded-bl-md bg-white border border-slate-200/90 text-xs text-slate-500 flex items-center gap-2 shadow-2xs">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
-                  <span>Checking safer options...</span>
-                </div>
-              </div>
-            )}
-            <div ref={messagesEndRef} />
-          </div>
-
-          {/* Quick Prompt Chips */}
-          <div className="px-3 py-2 bg-white border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto scrollbar-none shrink-0">
-            {QUICK_PROMPTS.map((q) => (
-              <button
-                key={q}
-                type="button"
-                disabled={loading}
-                onClick={() => sendMessage(q)}
-                className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-700 text-[10px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {q}
-              </button>
-            ))}
-          </div>
-
-          {/* Text-Only Input Bar */}
-          <form
-            onSubmit={handleSubmit}
-            className="p-2.5 bg-white border-t border-slate-200/80 flex items-center gap-2 shrink-0"
-          >
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Tell me what's on your mind..."
-              maxLength={1500}
-              disabled={loading}
-              className="flex-1 min-w-0 px-3.5 py-2.5 rounded-full bg-slate-50 border border-slate-200 text-xs font-medium text-slate-900 focus:outline-none focus:border-rose-500 focus:bg-white transition-colors"
-            />
-            <button
-              type="submit"
-              disabled={loading || !input.trim()}
-              title="Send message"
-              aria-label="Send message"
-              className="w-9 h-9 rounded-full bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white flex items-center justify-center shrink-0 transition-all active:scale-95 cursor-pointer shadow-sm"
-            >
-              <Send className="w-4 h-4" />
-            </button>
-          </form>
+          {isDone && <Actions exchange={exchange} onCall={onCall} />}
         </div>
-      )}
-
-      {/* Floating Your Prohori chat button */}
-      <button
-        type="button"
-        onClick={() => setIsOpen((prev) => !prev)}
-        title="Your Prohori safety companion"
-        aria-label={isOpen ? 'Close Your Prohori' : 'Open Your Prohori'}
-        className={`fixed bottom-24 right-4 md:bottom-6 md:right-6 z-40 w-12 h-12 rounded-full flex items-center justify-center shadow-[0_10px_28px_-4px_rgba(225,29,72,0.45)] border-2 border-white transition-all active:scale-90 cursor-pointer ${
-          isOpen
-            ? 'bg-slate-900 text-white'
-            : 'bg-gradient-to-tr from-rose-600 to-rose-500 text-white hover:scale-105'
-        }`}
-      >
-        {isOpen ? <X className="w-5 h-5" /> : <SafetyBotIcon className="w-6 h-6" />}
-      </button>
+      </section>
     </>
+  );
+};
+
+/**
+ * The assistant, over the whole phone. SOS stays exactly where the bar has it, beside the writing field.
+ * The talk is kept while this is closed, so render it once and use isOpen.
+ */
+export const SafetyChatbotWidget = ({ isOpen, onClose, user, sos, hasRide, onCall }) => {
+  const { exchanges, isWaiting, ask, retry, restart } = useAssistant(isOpen);
+  const [text, setText] = useState('');
+  const panelRef = useDialog(isOpen, onClose);
+  const field = useRef(null);
+  const page = useRef(null);
+  const heading = useRef(null);
+  const current = exchanges.at(-1);
+
+  // A new question: close the keyboard, which would cover the answer, and start at the top.
+  useEffect(() => {
+    if (!isOpen || !current) return;
+    page.current?.scrollTo(0, 0);
+    if (current.about === 'route' && current.status === 'answered') field.current?.focus();
+    else heading.current?.focus({ preventScroll: true });
+  }, [current?.id, isOpen]);
+
+  if (!isOpen) return null;
+
+  const canSend = Boolean(text.trim()) && !isWaiting;
+  const send = (event) => {
+    event.preventDefault();
+    if (!canSend) return;
+    ask(text);
+    setText('');
+  };
+  const pick = ({ id, question, reply }) => ask(question, { about: id, reply: hasRide ? undefined : reply });
+  const startOver = () => {
+    restart();
+    panelRef.current?.focus();
+  };
+
+  const hasSos = !isResponder(user);
+  let sosHint = '';
+  if (hasSos && user?.guardians?.length) {
+    sosHint = sos.isUnsafe ? 'Your guardians already have a warning.' : 'Feeling unsafe? Press SOS below. Your guardians get a warning.';
+  }
+
+  return createPortal(
+    <div
+      ref={panelRef}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="assistant-title"
+      tabIndex={-1}
+      className="page-light animate-rise fixed inset-y-0 right-0 z-50 flex h-[100dvh] w-full flex-col text-ink shadow-float outline-none sm:max-w-md"
+    >
+      <header className="flex shrink-0 items-center gap-3 px-4 pb-2 pt-[max(12px,env(safe-area-inset-top))]">
+        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white shadow-raise">
+          <AssistantIcon />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 id="assistant-title" className="truncate text-lead font-bold leading-tight">Your Prohori</h2>
+          <p className="text-small text-muted">AI, not a person</p>
+        </div>
+        {current && <Round icon={RotateCcw} label="Start over" onClick={startOver} />}
+        <Round icon={X} label="Close" onClick={onClose} />
+      </header>
+
+      <div ref={page} className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 pb-3 pt-2">
+        {current ? (
+          <>
+            <Current
+              key={current.id}
+              exchange={current}
+              headingRef={heading}
+              sosHint={sosHint}
+              wasInDanger={exchanges.some(({ danger }) => danger)}
+              onRetry={retry}
+              onCall={onCall}
+            />
+            {exchanges.length > 1 && <Earlier exchanges={exchanges.slice(0, -1)} />}
+          </>
+        ) : (
+          <Start onPick={pick} />
+        )}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2 px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-1.5 min-[360px]:gap-2.5">
+        <form onSubmit={send} className="flex h-16 min-w-0 flex-1 items-center gap-1 rounded-full bg-surface pl-5 pr-2 shadow-float focus-within:outline focus-within:outline-[3px] focus-within:outline-primary">
+          <input
+            ref={field}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            maxLength={1500}
+            aria-label="Your question"
+            placeholder={current ? 'Ask more' : 'Ask anything'}
+            enterKeyHint="send"
+            autoComplete="off"
+            className="h-full min-w-0 flex-1 bg-transparent text-body outline-none placeholder:text-muted"
+          />
+          <button
+            type="submit"
+            aria-label="Send"
+            disabled={!canSend}
+            className="grid h-12 w-12 shrink-0 cursor-pointer place-items-center rounded-full bg-primary text-primary-on transition-transform duration-quick ease-settle enabled:active:scale-[0.96] disabled:cursor-default disabled:bg-tint disabled:text-muted"
+          >
+            <ArrowUp className="h-6 w-6" aria-hidden="true" />
+          </button>
+        </form>
+        {hasSos && <SosButton {...sos} className="h-16 w-16" />}
+      </div>
+    </div>,
+    document.body
   );
 };
 

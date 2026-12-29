@@ -1,12 +1,13 @@
 import React from 'react';
+import { Loader2 } from 'lucide-react';
+import Logo from './Logo';
 
-export const LoadingSpinner = ({ label = 'Loading...' }) => {
-  return (
-    <div className="flex flex-col items-center justify-center p-12 space-y-3">
-      <div className="w-10 h-10 border-4 border-rose-500/20 border-t-rose-600 rounded-full animate-spin"></div>
-      <p className="text-xs font-semibold text-slate-500 tracking-wide font-display">{label}</p>
-    </div>
-  );
-};
+export const LoadingSpinner = ({ label = 'Loading…', withLogo }) => (
+  <div role="status" className="flex flex-col items-center justify-center gap-3 p-12">
+    {withLogo && <Logo large className="mb-3 text-ink" />}
+    <Loader2 className="h-8 w-8 animate-spin text-primary" aria-hidden="true" />
+    <p className="text-small font-medium text-muted">{label}</p>
+  </div>
+);
 
 export default LoadingSpinner;

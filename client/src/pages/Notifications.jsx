@@ -1,641 +1,279 @@
-import React, { useState, useEffect } from 'react';
-import { useNotifications } from '../context/NotificationContext';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, CheckCheck } from 'lucide-react';
+import { AlertRow, Facts, MainAction, MoreActions } from '../components/alerts/AlertParts';
+import { GuardianRequests, WatchedPeople } from '../components/alerts/GuardianAnswers';
+import { AlertSign, facePin, KINDS } from '../components/alerts/alertKinds';
+import Button from '../components/common/Button';
+import EmptyState from '../components/common/EmptyState';
+import ErrorBoundary from '../components/common/ErrorBoundary';
+import ErrorState from '../components/common/ErrorState';
+import Skeleton from '../components/common/Skeleton';
+import HomeMap from '../components/home/HomeMap';
+import { isResponder } from '../components/layout/navigation';
 import { AuthContext } from '../context/AuthContext';
-import API from '../api/axiosConfig';
-import {
-  Siren,
-  Bell,
-  MapPin,
-  ExternalLink,
-  Clock,
-  User,
-  CheckCheck,
-  AlertTriangle,
-  ShieldCheck,
-  PhoneCall,
-  Navigation,
-  CheckCircle2,
-  Filter,
-  Radio,
-  Share2,
-  HardDrive,
-  Lock,
-  ChevronDown,
-  ChevronUp
-} from 'lucide-react';
-import EvidenceLockerViewer from '../components/emergency/EvidenceLockerViewer';
+import { useConfirm, useToast } from '../context/FeedbackContext';
+import { isAlarm, useAlerts } from '../hooks/useAlerts';
+import { ago } from '../utils/ago';
+import { cn } from '../utils/cn';
+import { CONNECTION_MESSAGES, getFailureKind } from '../utils/requestError';
 
-const translateLocation = (str) => {
-  if (!str) return '';
-  let result = str
-    .replace(/বসুন্ধরা আবাসিক এলাকা/g, 'Bashundhara Residential Area')
-    .replace(/বসুন্ধরা/g, 'Bashundhara R/A')
-    .replace(/আবাসিক এলাকা/g, 'Residential Area')
-    .replace(/ব্লক/g, 'Block')
-    .replace(/রোড/g, 'Road')
-    .replace(/সেক্টর/g, 'Sector')
-    .replace(/ঢাকা/g, 'Dhaka')
-    .replace(/কুড়িল/g, 'Kuril')
-    .replace(/উত্তরা/g, 'Uttara')
-    .replace(/ধানমন্ডি/g, 'Dhanmondi')
-    .replace(/গুলশান/g, 'Gulshan')
-    .replace(/বনানী/g, 'Banani')
-    .replace(/মিরপুর/g, 'Mirpur')
-    .replace(/মোহাম্মদপুর/g, 'Mohammadpur')
-    .replace(/তেজগাঁও/g, 'Tejgaon')
-    .replace(/মহাখালী/g, 'Mohakhali');
+const CARD = 'rounded-sheet bg-surface shadow-raise';
+const ROWS_AT_ONCE = 12;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-  return result.replace(/[\u0980-\u09FF]+/g, '').trim();
+const startOfDay = (time) => new Date(time).setHours(0, 0, 0, 0);
+const dayOf = (time, now) => {
+  const days = Math.round((startOfDay(now) - startOfDay(time)) / DAY_MS);
+  if (days <= 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  return new Date(time).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' });
 };
 
-const LocationName = ({ lat, lng, address }) => {
-  // If address is actually a vehicle descriptor (e.g. "Taxi -> Dest: Bashundhara"), do not treat it as physical location
-  const isTransitDescriptor = address && (
-    address.includes('-> Dest:') ||
-    address.includes('->') ||
-    address.toLowerCase().includes('metro') ||
-    address.toLowerCase().includes('cng')
-  );
-  const initialValidAddress = isTransitDescriptor ? '' : address;
-
-  const [locationName, setLocationName] = useState(initialValidAddress || '');
-  const [loading, setLoading] = useState(!initialValidAddress);
-
-  useEffect(() => {
-    if (initialValidAddress && initialValidAddress.length > 4) {
-      setLocationName(initialValidAddress);
-      setLoading(false);
-      return;
-    }
-
-    if (typeof lat !== 'number' || typeof lng !== 'number' || isNaN(lat) || isNaN(lng)) {
-      setLoading(false);
-      return;
-    }
-
-    let isMounted = true;
-
-    const fetchWithTimeout = async (url, timeoutMs = 3000) => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const res = await fetch(url, {
-          signal: controller.signal,
-          headers: { 'Accept-Language': 'en' },
-        });
-        clearTimeout(timer);
-        return res;
-      } catch (err) {
-        clearTimeout(timer);
-        throw err;
-      }
-    };
-
-    const fetchLocationName = async () => {
-      try {
-        // 1. Primary: Nominatim OpenStreetMap (High accuracy place & street names)
-        try {
-          const nomRes = await fetchWithTimeout(
-            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&accept-language=en`,
-            3000
-          );
-          if (nomRes.ok) {
-            const data = await nomRes.json();
-            const addr = data.address || {};
-            const road = translateLocation(addr.road || addr.pedestrian || data.name || '');
-            const quarter = translateLocation(addr.quarter || addr.suburb || addr.neighbourhood || '');
-            const area = translateLocation(addr.suburb || addr.residential || addr.district || '');
-            const city = translateLocation(addr.city || addr.town || addr.county || '') || 'Dhaka';
-
-            const rawParts = [road, quarter, area, city].filter(Boolean);
-            const allTokens = rawParts
-              .flatMap((part) => part.split(','))
-              .map((t) => t.trim())
-              .filter(Boolean);
-
-            const uniqueTokens = [];
-            const seen = new Set();
-            for (const token of allTokens) {
-              const normalized = token.toLowerCase();
-              if (!seen.has(normalized)) {
-                seen.add(normalized);
-                uniqueTokens.push(token);
-              }
-            }
-
-            const formattedAddress = uniqueTokens.join(', ');
-            if (isMounted && formattedAddress && formattedAddress.length > 3) {
-              setLocationName(formattedAddress);
-              return;
-            }
-          }
-        } catch (_) {}
-
-        // 2. Backup: BigDataCloud Reverse Geocoding
-        try {
-          const bdcRes = await fetchWithTimeout(
-            `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=en`,
-            2500
-          );
-          if (bdcRes.ok) {
-            const bdcData = await bdcRes.json();
-            if (isMounted && bdcData) {
-              const locality = bdcData.locality || bdcData.city || '';
-              const country = bdcData.countryName || 'Bangladesh';
-              const informative = (bdcData.localityInfo?.informative || [])
-                .map((i) => i.name)
-                .filter((n) => n && n !== 'Asia' && n !== 'Indian subcontinent' && !n.includes('/') && n !== country);
-
-              const specificArea = informative.length > 0 ? informative.slice(0, 2).join(', ') : locality;
-              const fullName = [specificArea, bdcData.city || country].filter(Boolean).join(', ');
-              if (fullName && fullName.length > 3) {
-                setLocationName(fullName);
-                return;
-              }
-            }
-          }
-        } catch (_) {}
-
-        // 3. Fallback: Photon Komoot
-        try {
-          const res = await fetchWithTimeout(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}`, 2500);
-          if (res.ok) {
-            const data = await res.json();
-            const prop = data?.features?.[0]?.properties;
-            if (isMounted && prop) {
-              const buildingOrPlace = prop.name || '';
-              const street = prop.street ? (prop.housenumber ? `House ${prop.housenumber}, ${prop.street}` : prop.street) : '';
-              const locality = translateLocation(prop.locality);
-              const district = translateLocation(prop.district);
-              const city = translateLocation(prop.city) || 'Dhaka';
-
-              const rawParts = [buildingOrPlace, street, locality, district, city].filter(Boolean);
-              const exactAddress = rawParts.join(', ');
-              if (exactAddress) {
-                setLocationName(exactAddress);
-                return;
-              }
-            }
-          }
-        } catch (_) {}
-      } catch (e) {
-      } finally {
-        if (isMounted) setLoading(false);
-      }
-    };
-
-    fetchLocationName();
-    return () => {
-      isMounted = false;
-    };
-  }, [lat, lng, address]);
-
-  if (loading) {
-    return <span className="text-slate-400 font-medium animate-pulse">Resolving place name...</span>;
-  }
-
-  if (locationName) {
-    return <span className="text-slate-900 font-extrabold text-sm">{locationName}</span>;
-  }
-
-  return (
-    <span className="text-slate-700 font-bold">
-      {typeof lat === 'number' && typeof lng === 'number'
-        ? `Location near ${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E`
-        : 'GPS Location Telemetry'}
-    </span>
-  );
-};
-
-export const Notifications = () => {
-  const { notifications, unreadCount, markAsRead, markAllAsRead, markAsResolved } = useNotifications();
-  const { user } = React.useContext(AuthContext);
-  const [activeFilter, setActiveFilter] = useState('ALL');
-  const [resolvingId, setResolvingId] = useState(null);
-  const [markingAllRead, setMarkingAllRead] = useState(false);
-  const [expandedEvidenceId, setExpandedEvidenceId] = useState(null);
-
-  const filteredNotifications = notifications.filter((notif) => {
-    if (activeFilter === 'UNREAD') return notif.status !== 'RESOLVED';
-    if (activeFilter === 'RESOLVED') return notif.status === 'RESOLVED';
-    return true;
+const byDay = (alerts, now) => {
+  const days = [];
+  alerts.forEach((alert) => {
+    const day = dayOf(alert.time, now);
+    if (days.at(-1)?.day !== day) days.push({ day, items: [] });
+    days.at(-1).items.push(alert);
   });
+  return days;
+};
 
-  const activeCount = notifications.filter((notif) => notif.status !== 'RESOLVED').length;
-  const resolvedCount = notifications.filter((notif) => notif.status === 'RESOLVED').length;
-
-  const resolveAlert = async (notification) => {
-    const alertId = notification.emergencyId || notification.id;
-    setResolvingId(String(alertId));
-    try {
-      if (notification.type === 'WARNING' || notification.notificationType === 'FEELING_UNSAFE') {
-        try {
-          await API.put(`/notifications/${notification.id}/resolve`);
-        } catch {
-          await API.put(`/emergency/${alertId}/resolve`);
-        }
-      } else {
-        try {
-          await API.put(`/emergency/${alertId}/resolve`);
-        } catch {
-          await API.put(`/notifications/${notification.id}/resolve`);
-        }
-      }
-      markAsResolved(notification.id);
-    } catch (error) {
-      console.error('Failed to resolve emergency alert:', error);
-    } finally {
-      setResolvingId(null);
-    }
-  };
-
-  const handleMarkAllAsRead = () => {
-    setMarkingAllRead(true);
-    markAllAsRead();
-    setMarkingAllRead(false);
-  };
-
-  const formatDate = (dateString) => {
-    if (!dateString) return 'Just now';
-    const date = new Date(dateString);
-    return isNaN(date.getTime())
-      ? dateString
-      : date.toLocaleString('en-US', {
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        });
-  };
-
+/** Everybody who needs someone now, as faces on the map. */
+const PeopleMap = ({ people, chosenId, focusId, onChoose }) => {
+  // Kept while nothing on the map changes, so the clock does not rebuild the pins.
+  const key = JSON.stringify(people.map(({ id, name, photo, main }) => [id, name, photo, main.at, main.kind]));
+  const pins = useMemo(
+    () =>
+      people
+        .filter(({ main }) => main.at)
+        .map((person) => {
+          const isChosen = person.id === chosenId;
+          return {
+            id: person.id,
+            at: person.main.at,
+            isFront: isChosen,
+            icon: facePin({ ...person, isAlarm: isAlarm(person.main), isChosen }),
+            name: `${person.name} ${KINDS[person.main.kind].says}`,
+            onOpen: () => onChoose(person.id),
+          };
+        }),
+    [key, chosenId]
+  );
+  if (!pins.length) return null;
   return (
-    <div className="w-full min-w-0 max-w-4xl mx-auto space-y-4 pb-4 animate-page-enter">
-      {/* Slim Mobile-First Header */}
-      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/70 min-w-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center shrink-0 shadow-2xs">
-            <Siren className="w-4 h-4 animate-pulse" />
-          </div>
-          <div className="flex items-center gap-2 min-w-0">
-            <h1 className="text-lg sm:text-2xl font-black text-slate-900 tracking-tight font-display truncate">
-              Alerts
-            </h1>
-            <span className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-black text-slate-700 whitespace-nowrap shrink-0">
-              {notifications.length}
-            </span>
-          </div>
-        </div>
+    <div className="h-[30dvh] min-h-[150px]">
+      <HomeMap pins={pins} topInset={36} bottomInset={48} focus={pins.find(({ id }) => id === focusId)?.at} />
+    </div>
+  );
+};
 
-        {notifications.length > 0 && unreadCount > 0 && (
-          <button
-            type="button"
-            onClick={handleMarkAllAsRead}
-            disabled={markingAllRead}
-            title="Mark all notifications as read"
-            className="h-9 px-3 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-full transition-all shadow-2xs active:scale-95 flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
-          >
-            <CheckCheck className="w-3.5 h-3.5 text-emerald-400" />
-            <span className="hidden sm:inline">{markingAllRead ? 'Marking...' : 'Mark All Read'}</span>
+/** Who to look at, when more than one person needs someone. */
+const People = ({ people, chosenId, onChoose }) => (
+  <div role="group" aria-label="People with an active alert" className="flex gap-2 overflow-x-auto p-3 pb-0 [scrollbar-width:none]">
+    {people.map(({ id, name, main }) => (
+      <button
+        key={id}
+        type="button"
+        aria-pressed={id === chosenId}
+        aria-label={`${name} ${KINDS[main.kind].says}`}
+        onClick={() => onChoose(id)}
+        className={cn(
+          'flex min-h-[52px] max-w-[190px] shrink-0 cursor-pointer items-center gap-2 rounded-full py-1 pl-1.5 pr-4 transition-transform duration-quick ease-settle active:scale-[0.96]',
+          id === chosenId ? 'bg-tint font-bold shadow-[inset_0_0_0_2px_rgb(var(--c-primary))]' : 'bg-tint/60 font-semibold'
+        )}
+      >
+        <AlertSign alert={main} className="h-10 w-10" />
+        <span className="truncate">{name.split(' ')[0]}</span>
+      </button>
+    ))}
+  </div>
+);
+
+const PersonCard = ({ person, now, isAlone, onFinish, isFinishing }) => {
+  const { main, others } = person;
+  return (
+    <div className="space-y-2.5 p-4 pb-2 pt-3">
+      <div className="flex items-center gap-3">
+        {isAlone && <AlertSign alert={main} className="h-14 w-14" />}
+        <div className="min-w-0">
+          <h2 className="text-title leading-snug">
+            {/* The name may be cut short. What is wrong never is. */}
+            <span className="line-clamp-2 break-words pt-1">{person.name}</span> {KINDS[main.kind].says}
+          </h2>
+          <p className="mt-1 text-small text-muted">{isAlarm(main) ? 'Alarm' : 'Warning'} · {ago(main.time, now)}</p>
+        </div>
+      </div>
+      {main.kind === 'forced' && (
+        <p className="rounded-control bg-hazard p-3 text-small font-semibold text-hazard-on">
+          Someone may be forcing them to look safe. Do not call or text this phone.
+        </p>
+      )}
+      <MainAction alert={main} />
+      <Facts alert={main} now={now} />
+      <MoreActions alert={main} onFinish={onFinish} isFinishing={isFinishing} />
+      {others.length > 0 && (
+        <ul className="space-y-1 !mb-2 rounded-control bg-tint px-3 py-2 text-small">
+          {others.slice(0, 3).map((alert) => (
+            <li key={alert.id} className="break-words">Also {KINDS[alert.kind].says}{alert.subject && `: ${alert.subject}`} · {ago(alert.time, now)}</li>
+          ))}
+          {others.length > 3 && <li>And {others.length - 3} more</li>}
+        </ul>
+      )}
+    </div>
+  );
+};
+
+const Earlier = ({ alerts, now, onRead }) => {
+  const [openId, setOpenId] = useState(null);
+  const [limit, setLimit] = useState(ROWS_AT_ONCE);
+  if (!alerts.length) return null;
+  const toggle = ({ id, isNew }) => {
+    setOpenId(openId === id ? null : id);
+    if (isNew) onRead([id]);
+  };
+  const unread = alerts.filter(({ isNew }) => isNew);
+  return (
+    <section>
+      <div className="flex min-h-touch items-center justify-between gap-3 pt-3">
+        <h2 className="text-title">Earlier</h2>
+        {unread.length > 0 && (
+          <button type="button" onClick={() => onRead(unread.map(({ id }) => id))} className="flex min-h-touch cursor-pointer items-center gap-2 font-bold text-primary transition-transform duration-quick ease-settle active:scale-[0.96]">
+            <CheckCheck className="h-5 w-5" aria-hidden="true" />
+            Mark all read
           </button>
         )}
       </div>
+      {byDay(alerts.slice(0, limit), now).map(({ day, items }) => (
+        <div key={day}>
+          <h3 className="pb-2 pt-3 text-small font-bold text-muted">{day}</h3>
+          <ul className={cn(CARD, 'divide-y divide-line overflow-hidden')}>
+            {items.map((alert) => <AlertRow key={alert.id} alert={alert} now={now} isOpen={openId === alert.id} onToggle={() => toggle(alert)} />)}
+          </ul>
+        </div>
+      ))}
+      {alerts.length > limit && (
+        <Button variant="secondary" className="mt-3 w-full" onClick={() => setLimit(limit + ROWS_AT_ONCE)}>
+          Show {Math.min(ROWS_AT_ONCE, alerts.length - limit)} more
+        </Button>
+      )}
+    </section>
+  );
+};
 
-      {/* Responsive 3-Column Segmented Filter Pills (Never overflows or clips) */}
-      <div className="grid grid-cols-3 gap-1 p-1 bg-white/90 border border-slate-200/90 rounded-full text-[11px] sm:text-xs shadow-2xs w-full">
-        <button
-          type="button"
-          onClick={() => setActiveFilter('ALL')}
-          className={`py-2 px-1.5 sm:px-3 rounded-full font-bold transition-all duration-200 cursor-pointer active:scale-95 whitespace-nowrap text-center truncate font-display ${
-            activeFilter === 'ALL'
-              ? 'bg-slate-900 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          All ({notifications.length})
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveFilter('UNREAD')}
-          className={`py-2 px-1.5 sm:px-3 rounded-full font-bold transition-all duration-200 cursor-pointer flex items-center justify-center gap-1 active:scale-95 whitespace-nowrap truncate font-display ${
-            activeFilter === 'UNREAD'
-              ? 'bg-rose-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse shrink-0" />
-          <span className="truncate">Active ({activeCount})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveFilter('RESOLVED')}
-          className={`py-2 px-1.5 sm:px-3 rounded-full font-bold transition-all duration-200 cursor-pointer active:scale-95 whitespace-nowrap text-center truncate font-display ${
-            activeFilter === 'RESOLVED'
-              ? 'bg-emerald-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          Resolved ({resolvedCount})
-        </button>
+/** Says what this list knows, never that everyone is safe. */
+const Nobody = ({ status, latest, now, onRetry, canSeeAll }) => {
+  if (latest && status === 'ready') {
+    return (
+      <section className="surface-deep streets overflow-hidden rounded-sheet p-5 shadow-float">
+        <h2 className="text-title">No active alerts</h2>
+        <p className="mt-0.5 break-words text-deep-muted">The last one came {ago(latest.time, now)}, from {latest.person.name}.</p>
+      </section>
+    );
+  }
+  if (status === 'loading') {
+    return (
+      <div role="status" className="space-y-3">
+        <span className="sr-only">Loading alerts</span>
+        <Skeleton className="h-44 rounded-sheet" />
+        <Skeleton className="h-20 rounded-sheet" />
+        <Skeleton className="h-20 rounded-sheet" />
       </div>
+    );
+  }
+  if (status === 'failed') {
+    return <div className={CARD}><ErrorState title="Alerts did not load" message="Someone may need help and we cannot show it. Call them if you are worried." onRetry={onRetry} /></div>;
+  }
+  return (
+    <div className={CARD}>
+      <EmptyState icon={Bell} title="No alerts yet" message={`When ${canSeeAll ? 'someone' : 'someone you look after'} sends an alarm or feels unsafe, it shows up here.`} />
+    </div>
+  );
+};
 
-      {/* Smoothly Transitioning Tab Content */}
-      <div key={activeFilter} className="animate-fade-up w-full min-w-0">
-        {filteredNotifications.length === 0 ? (
-          <div className="bento-container p-8 sm:p-10 text-center space-y-3 shadow-card border border-white/80 w-full">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 mx-auto flex items-center justify-center border border-emerald-200/80 shadow-2xs">
-              <ShieldCheck className="w-6 h-6" />
-            </div>
+/** Where they are first: faces on the map, and one card for the person chosen there. */
+const Alerts = () => {
+  const { user } = useContext(AuthContext);
+  const confirm = useConfirm();
+  const toast = useToast();
+  const { people, earlier, status, reload, now, markAsRead, finish } = useAlerts();
+  const [chosenId, setChosenId] = useState(null);
+  const [focusId, setFocusId] = useState(null);
+  const [finishingId, setFinishingId] = useState(null);
+  const page = useRef(null);
 
-            <div className="space-y-1 max-w-xs mx-auto">
-              <h2 className="text-base font-extrabold text-slate-900 font-display">
-                {activeFilter === 'RESOLVED'
-                  ? 'No Resolved Alerts'
-                  : activeFilter === 'UNREAD'
-                  ? 'No Active SOS Signals'
-                  : 'All Commuters Safe'}
-              </h2>
-              <p className="text-xs text-slate-500 font-medium leading-relaxed">
-                {activeFilter === 'RESOLVED'
-                  ? 'Resolved alerts will appear here.'
-                  : activeFilter === 'UNREAD'
-                  ? 'No active distress signals right now.'
-                  : 'Live SOS and safety alerts will appear here.'}
-              </p>
-            </div>
-          </div>
+  const chosen = people.find(({ id }) => id === chosenId) || people[0];
+
+  // Stay with the person on screen when somebody else's alarm comes in. Their face and name appear beside them.
+  useEffect(() => {
+    if (chosen && chosen.id !== chosenId) setChosenId(chosen.id);
+  }, [chosen?.id, chosenId]);
+
+  // What is on screen has been seen.
+  const unseen = chosen ? [chosen.main, ...chosen.others].filter(({ isNew }) => isNew).map(({ id }) => id).join() : '';
+  useEffect(() => {
+    if (unseen) markAsRead(unseen.split(','));
+  }, [unseen]);
+
+  const choose = (id) => {
+    setChosenId(id);
+    setFocusId(id);
+    page.current?.scrollTo(0, 0);
+  };
+
+  const end = async (person) => {
+    const ok = await confirm({
+      title: `Is it over for ${person.name}?`,
+      message: `Only say yes if you have spoken to them or are with them.${isAlarm(person.main) ? ' This ends the alarm for everyone who got it.' : ''}`,
+      confirmLabel: 'Yes, it is over',
+    });
+    if (!ok) return;
+    setFinishingId(person.id);
+    try {
+      await finish(person);
+      setFocusId(null);
+      toast('Moved to Earlier');
+    } catch (error) {
+      console.error('Could not end the alert:', error);
+      toast(`It is still active. ${CONNECTION_MESSAGES[getFailureKind(error)] || 'You may not be allowed to end it.'}`, 'error');
+    } finally {
+      setFinishingId(null);
+    }
+  };
+
+  const hasMap = people.some(({ main }) => main.at);
+
+  return (
+    <div ref={page} className="mx-auto h-full w-full max-w-xl overflow-y-auto overscroll-contain pb-8">
+      <h1 className={people.length ? 'sr-only' : 'px-4 pb-3 pt-1 text-title'}>Alerts</h1>
+      {chosen && <PeopleMap people={people} chosenId={chosen.id} focusId={focusId} onChoose={choose} />}
+      <div className={cn('relative z-10 px-4', hasMap ? '-mt-2' : 'pt-1')}>
+        {chosen ? (
+          <section className="overflow-hidden rounded-sheet bg-surface shadow-float">
+            {people.length > 1 && <People people={people} chosenId={chosen.id} onChoose={choose} />}
+            <PersonCard key={chosen.id} person={chosen} now={now} isAlone={people.length === 1} onFinish={() => end(chosen)} isFinishing={finishingId === chosen.id} />
+          </section>
         ) : (
-          <div className="space-y-3 w-full min-w-0">
-            {filteredNotifications.map((notif) => {
-              const isUnread = !notif.read;
-              const lat = notif.location?.latitude ?? notif.location?.lat ?? notif.latitude;
-              const lng = notif.location?.longitude ?? notif.location?.lng ?? notif.longitude;
-              const hasCoords = typeof lat === 'number' && typeof lng === 'number' && !isNaN(lat) && !isNaN(lng);
-              const mapUrl = hasCoords ? `https://www.google.com/maps?q=${lat},${lng}` : '#';
-
-              const commuterName = notif.user?.name || 'Commuter';
-              const commuterPhone = notif.user?.phone || '';
-              const isResolved = notif.status === 'RESOLVED';
-              const isSilentDuress =
-                !isResolved &&
-                (notif.alertType === 'SILENT_DURESS' ||
-                  notif.type === 'SILENT_DURESS' ||
-                  notif.severity === 'CRITICAL');
-              const isUnsafeWarning =
-                !isResolved &&
-                (notif.alertType === 'FEELING_UNSAFE' || notif.type === 'FEELING_UNSAFE');
-
-              return (
-                <div
-                  key={notif.id}
-                  className={`w-full min-w-0 p-3.5 sm:p-4 rounded-2xl border transition-all duration-200 relative overflow-hidden ${
-                    isSilentDuress
-                      ? 'bg-gradient-to-br from-slate-950 via-rose-950 to-slate-950 text-white border-2 border-rose-500 shadow-[0_12px_35px_-5px_rgba(225,29,72,0.45)] ring-2 ring-rose-500/30'
-                      : !isResolved
-                      ? 'bento-container border-rose-300 shadow-card bg-white/95'
-                      : 'bento-container border-white/90 shadow-2xs bg-white/80'
-                  }`}
-                >
-                  {isUnread && !isResolved && (
-                    <div className={`absolute top-0 left-0 bottom-0 w-1.5 ${isSilentDuress ? 'bg-rose-500 animate-pulse' : 'bg-rose-600'}`} />
-                  )}
-
-                  <div className="space-y-2.5 min-w-0">
-                    {/* Top Status & Timestamp */}
-                    <div className="flex items-center justify-between gap-2 min-w-0">
-                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider whitespace-nowrap shrink-0 ${
-                            isSilentDuress
-                              ? 'bg-rose-600 text-white border border-rose-400/50 animate-pulse shadow-sm'
-                              : !isResolved
-                              ? isUnsafeWarning
-                                ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                                : 'bg-rose-600 text-white'
-                              : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                          }`}
-                        >
-                          {!isResolved ? (
-                            isUnsafeWarning ? (
-                              <AlertTriangle className="w-3 h-3 text-amber-700" />
-                            ) : (
-                              <Siren className="w-3 h-3 text-white" />
-                            )
-                          ) : (
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                          )}
-                          <span>
-                            {isSilentDuress
-                              ? 'CRITICAL · SILENT DURESS'
-                              : !isResolved
-                              ? isUnsafeWarning
-                                ? 'UNSAFE'
-                                : 'ACTIVE SOS'
-                              : 'RESOLVED'}
-                          </span>
-                        </span>
-
-                        {isSilentDuress && (
-                          <span className="px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-[9px] font-black text-rose-200 uppercase tracking-wider whitespace-nowrap">
-                            Covert Escalation
-                          </span>
-                        )}
-
-                        {isUnread && !isResolved && !isSilentDuress && (
-                          <span className="w-2 h-2 rounded-full bg-rose-600 shrink-0" title="Unread" />
-                        )}
-                      </div>
-
-                      <div className={`flex items-center gap-1 text-[10px] sm:text-[11px] font-medium whitespace-nowrap shrink-0 ${isSilentDuress ? 'text-rose-200/90' : 'text-slate-500'}`}>
-                        <Clock className={`w-3 h-3 shrink-0 ${isSilentDuress ? 'text-rose-300' : 'text-slate-400'}`} />
-                        <span>{formatDate(notif.timestamp)}</span>
-                      </div>
-                    </div>
-
-                    {/* Urgent Police Dispatch Banner for Silent Duress */}
-                    {isSilentDuress && (
-                      <div className="px-3 py-2 rounded-xl bg-rose-600/25 border border-rose-500/50 flex items-center gap-2 text-[11px] font-extrabold text-rose-100">
-                        <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0 animate-bounce" />
-                        <span>Silent Duress PIN used under coercion. Contact police (999) immediately!</span>
-                      </div>
-                    )}
-
-                    {/* Commuter + Message */}
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      {notif.user?.avatarUrl ? (
-                        <img
-                          src={notif.user.avatarUrl}
-                          alt={commuterName}
-                          className={`w-9 h-9 rounded-full object-cover border shrink-0 ${isSilentDuress ? 'border-rose-400' : 'border-slate-200'}`}
-                        />
-                      ) : (
-                        <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${isSilentDuress ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white'}`}>
-                          <User className="w-4 h-4" />
-                        </div>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <p className={`font-extrabold text-xs sm:text-sm truncate font-display ${isSilentDuress ? 'text-white' : 'text-slate-900'}`}>
-                            {commuterName}
-                          </p>
-                          {commuterPhone && (
-                            <span className={`text-[11px] font-mono truncate ${isSilentDuress ? 'text-rose-200' : 'text-slate-500'}`}>
-                              {commuterPhone}
-                            </span>
-                          )}
-                        </div>
-                        <p className={`text-xs font-medium leading-snug mt-0.5 break-words ${isSilentDuress ? 'text-rose-100/90' : 'text-slate-600'}`}>
-                          {notif.message || 'Emergency trigger initiated by commuter.'}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Compact Location Strip */}
-                    <div
-                      className={`px-3 py-2 rounded-xl border flex items-center gap-2 text-xs min-w-0 overflow-hidden ${
-                        isSilentDuress
-                          ? 'bg-slate-900/80 border-rose-500/35 text-white'
-                          : 'bg-slate-50/90 border-slate-200/80 text-slate-800'
-                      }`}
-                    >
-                      <MapPin className={`w-3.5 h-3.5 shrink-0 ${isSilentDuress ? 'text-rose-400' : 'text-rose-600'}`} />
-                      <div className={`min-w-0 flex-1 font-semibold truncate ${isSilentDuress ? 'text-white [&_span]:text-white' : 'text-slate-800'}`}>
-                        {notif.location?.source === 'LAST_KNOWN' ? (
-                          <span title={notif.location.address}>{notif.location.address}</span>
-                        ) : hasCoords ? (
-                          <LocationName lat={lat} lng={lng} address={notif.location?.address} />
-                        ) : (
-                          <span className="text-slate-400 font-normal">Location unavailable</span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Icon-First Action Bar */}
-                    <div className="pt-1 flex flex-wrap items-center gap-1.5 text-xs min-w-0">
-                      {(notif.trackingToken || notif.trackingUrl) && !isResolved && (
-                        <a
-                          href={notif.trackingToken ? `/track/${notif.trackingToken}` : notif.trackingUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title="Open Live Tracking Map"
-                          className="btn-glossy h-9 px-3 bg-rose-600 hover:bg-rose-700 text-white rounded-full text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
-                        >
-                          <Radio className="w-3.5 h-3.5 text-white animate-pulse shrink-0" />
-                          <span>Track</span>
-                          <ExternalLink className="w-3 h-3 shrink-0" />
-                        </a>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const emergencyId = String(notif.emergencyId || notif.id);
-                          setExpandedEvidenceId(expandedEvidenceId === emergencyId ? null : emergencyId);
-                        }}
-                        title="Evidence Locker"
-                        aria-label="Evidence Locker"
-                        className={`h-9 px-2.5 sm:px-3 border rounded-full text-xs font-bold transition-colors flex items-center gap-1 shadow-2xs cursor-pointer whitespace-nowrap ${
-                          isSilentDuress
-                            ? 'bg-slate-900 hover:bg-slate-800 text-white border-rose-500/40'
-                            : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
-                        }`}
-                      >
-                        <HardDrive className={`w-3.5 h-3.5 shrink-0 ${isSilentDuress ? 'text-rose-300' : 'text-slate-600'}`} />
-                        <span className="hidden sm:inline">Evidence</span>
-                        {expandedEvidenceId === String(notif.emergencyId || notif.id) ? (
-                          <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-                        ) : (
-                          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                        )}
-                      </button>
-
-                      {!isResolved && (
-                        <a
-                          href="tel:999"
-                          title="Call National Emergency 999"
-                          aria-label="Call 999"
-                          className={`h-9 px-2.5 border rounded-full text-xs font-bold transition-colors flex items-center gap-1 whitespace-nowrap ${
-                            isSilentDuress
-                              ? 'bg-white text-rose-700 border-white hover:bg-rose-50 shadow-sm'
-                              : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
-                          }`}
-                        >
-                          <PhoneCall className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                          <span>999</span>
-                        </a>
-                      )}
-
-                      {commuterPhone && !isResolved && (
-                        <a
-                          href={`tel:${commuterPhone}`}
-                          title={`Call ${commuterName}`}
-                          aria-label={`Call ${commuterName}`}
-                          className={`h-9 w-9 sm:w-auto sm:px-3 border rounded-full text-xs font-bold transition-colors flex items-center justify-center gap-1 shadow-2xs whitespace-nowrap ${
-                            isSilentDuress
-                              ? 'bg-slate-900 hover:bg-slate-800 text-white border-slate-700'
-                              : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
-                          }`}
-                        >
-                          <PhoneCall className={`w-3.5 h-3.5 shrink-0 ${isSilentDuress ? 'text-rose-300' : 'text-slate-600'}`} />
-                          <span className="hidden sm:inline">Call</span>
-                        </a>
-                      )}
-
-                      {hasCoords && (
-                        <a
-                          href={mapUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title="Open in Google Maps"
-                          aria-label="Open in Google Maps"
-                          className={`h-9 w-9 sm:w-auto sm:px-3 border rounded-full text-xs font-bold transition-colors flex items-center justify-center gap-1 shadow-2xs whitespace-nowrap ${
-                            isSilentDuress
-                              ? 'bg-slate-900 hover:bg-slate-800 text-white border-slate-700'
-                              : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
-                          }`}
-                        >
-                          <Navigation className={`w-3.5 h-3.5 shrink-0 ${isSilentDuress ? 'text-rose-300' : 'text-slate-500'}`} />
-                          <span className="hidden sm:inline">Map</span>
-                        </a>
-                      )}
-
-                      {!isResolved && user && (
-                        <button
-                          type="button"
-                          onClick={() => resolveAlert(notif)}
-                          disabled={resolvingId === String(notif.emergencyId || notif.id)}
-                          title="Mark Alert Resolved"
-                          className={`h-9 px-3 rounded-full text-xs font-bold transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer ml-auto whitespace-nowrap ${
-                            isSilentDuress
-                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                              : 'bg-slate-900 hover:bg-slate-800 text-white'
-                          }`}
-                        >
-                          <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${isSilentDuress ? 'text-white' : 'text-emerald-400'}`} />
-                          <span>{resolvingId === String(notif.emergencyId || notif.id) ? '...' : 'Resolve'}</span>
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Expandable Evidence Locker Section */}
-                    {expandedEvidenceId === String(notif.emergencyId || notif.id) && (
-                      <div className="pt-3 mt-2 border-t border-slate-200 min-w-0 overflow-hidden">
-                        <EvidenceLockerViewer
-                          emergencyId={notif.emergencyId || notif.id}
-                          isLive={!isResolved}
-                        />
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+          <Nobody status={status} latest={earlier[0]} now={now} onRetry={reload} canSeeAll={isResponder(user)} />
+        )}
+        {status === 'failed' && chosen && (
+          <div className={cn(CARD, 'mt-3 flex items-center gap-3 py-2 pl-4 pr-2')}>
+            <p role="alert" className="min-w-0 flex-1 text-small">Other alerts did not load.</p>
+            <Button variant="ghost" size="sm" onClick={reload}>Try again</Button>
           </div>
         )}
+        <GuardianRequests />
+        <Earlier alerts={earlier} now={now} onRead={markAsRead} />
+        <WatchedPeople />
       </div>
     </div>
   );
 };
+
+export const Notifications = () => (
+  <ErrorBoundary>
+    <Alerts />
+  </ErrorBoundary>
+);
 
 export default Notifications;

@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><body><pre id="o">running</pre><script>
+// Preview only: opens one sample in every situation at a phone size, lists what does not fit, then ends an alert. ?z=360x640&v=a
+const wait=(ms)=>new Promise(r=>setTimeout(r,ms)),out=[],q=new URLSearchParams(location.search),v=q.get('v'),[w,h]=q.get('z').split('x');
+const open=async(s)=>{const f=document.createElement('iframe');f.style=`width:${w}px;height:${h}px;border:0`;f.src=`alerts.html?v=${v}&s=${s}`;document.body.append(f);await new Promise(r=>f.onload=r);for(let i=0;i<60&&!f.contentDocument.querySelector('nav');i++)await wait(100);await wait(400);return f};
+const name=(b)=>(b.ariaLabel||b.textContent).trim(),by=(f,t)=>[...f.contentDocument.querySelectorAll('button,a')].filter(b=>name(b).startsWith(t)&&b.offsetWidth)[0];
+const seen=(f,b)=>{const r=b.getBoundingClientRect(),e=f.contentDocument.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!e&&b.contains(e)};
+const says={list:v==='c'?/needs help/:/needs help[\s\S]*unsafe/i,open:/Rumana/,calm:/No active alerts/,forced:/may be in danger[\s\S]*Do not call/i,many:/no location|মোহাম্মদ/,none:/No alerts yet/,failed:/did not load/,loading:/Loading alerts/,operator:/needs help/i};
+(async()=>{let n=0;
+for(const s in says){const f=await open(s),d=f.contentDocument,t=d.body.innerText;n++;
+ if(!d.querySelector('nav')){out.push(s+': did not start');f.remove();continue}
+ if(!says[s].test(t))out.push(s+': wrong words');if(/\bsafe\b/i.test(t.replace(/look safe/,''))&&s!=='many')out.push(s+': claims safe');
+ if(s==='forced'&&by(f,'Call Rumana'))out.push('forced: offers to call their phone');
+ if(d.documentElement.scrollWidth>+w)out.push(s+': page wider than screen');
+ const sos=[...d.querySelectorAll('button')].find(b=>/SOS/.test(name(b))&&b.offsetWidth>=64);if(s!=='operator'&&(!sos||!seen(f,sos)))out.push(s+': SOS covered');
+ if(s==='list')out.push('Call in view without scrolling: '+seen(f,by(f,'Call Rumana')));
+ for(const b of d.querySelectorAll('main button,main a')){const r=b.getBoundingClientRect();if(r.width&&(r.width<44||r.height<44)&&!/OpenStreetMap/.test(name(b)))out.push(s+': small target '+name(b).slice(0,24)+' '+Math.round(r.width)+'x'+Math.round(r.height));if(r.width&&(r.right>+w+1&&!b.closest('.overflow-x-auto,.leaflet-container')))out.push(s+': past the edge '+name(b).slice(0,24))}
+ f.remove()}
+const f=await open('list');by(f,'It is over')?.click();await wait(300);out.push('Asks first: '+/Is it over for/.test(f.contentDocument.body.innerText));by(f,'Yes, it is over')?.click();await wait(500);
+const left=[...f.contentDocument.querySelectorAll('button')].filter(b=>name(b)==='It is over').length;out.push('One active left: '+(left===1));
+if(v==='c'){f.remove();const g=await open('list');by(g,'Tanvir').click();await wait(400);out.push('Chip changes card and pin: '+(/Tanvir Ahmed\s*feels unsafe/.test(g.contentDocument.querySelector('main section').innerText)&&/Tanvir/.test([...g.contentDocument.querySelectorAll('.leaflet-marker-icon')].find(m=>m.offsetWidth===60)?.title)))}
+o.textContent=v+' '+n+' screens at '+w+'x'+h+'\n'+[...new Set(out)].join('\n')})()
+</script>

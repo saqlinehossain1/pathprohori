@@ -1,23 +1,49 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { useDialog } from '../../hooks/useDialog';
 
-export const Modal = ({ isOpen, onClose, title, children }) => {
+/**
+ * Rises from the bottom on phones, centred on larger screens. Without onClose it cannot be dismissed.
+ * Set closeOnEscape={false} where a stray key press would do harm, such as cancelling an SOS.
+ */
+export const Modal = ({ isOpen, onClose, title, children, footer, role = 'dialog', describedBy, closeOnEscape = true }) => {
+  const titleId = useId();
+  const panelRef = useDialog(isOpen, closeOnEscape ? onClose : undefined);
   if (!isOpen) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-md animate-fadeIn">
-      <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl border border-slate-200 animate-scaleUp max-h-[90vh] flex flex-col">
-        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 bg-slate-50 shrink-0">
-          <h3 className="text-base sm:text-lg font-black text-slate-900 font-display truncate pr-2">{title}</h3>
-          <button
-            onClick={onClose}
-            className="p-1.5 sm:p-2 rounded-xl text-slate-400 hover:text-slate-900 hover:bg-slate-200/50 transition-all cursor-pointer shrink-0"
-          >
-            <X className="w-5 h-5" />
-          </button>
+    <div className="fixed inset-0 z-[9999] flex items-end justify-center bg-scrim/60 sm:items-center sm:p-4">
+      <div
+        ref={panelRef}
+        role={role}
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={describedBy}
+        tabIndex={-1}
+        className="animate-rise flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-sheet bg-surface text-ink outline-none sm:rounded-sheet"
+      >
+        <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-4">
+          <h2 id={titleId} className="text-title">
+            {title}
+          </h2>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="-mr-2 grid h-11 w-11 shrink-0 cursor-pointer place-items-center rounded-full text-muted transition-colors duration-quick hover:bg-tint hover:text-ink"
+            >
+              <X className="h-[22px] w-[22px]" aria-hidden="true" />
+            </button>
+          )}
         </div>
-        <div className="p-4 sm:p-6 max-h-[calc(90vh-65px)] overflow-y-auto custom-scrollbar touch-pan-y flex-1">{children}</div>
+        <div className="flex-1 touch-pan-y overflow-y-auto px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-2">
+          {children}
+        </div>
+        {footer && (
+          <div className="shrink-0 border-t border-line px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4">{footer}</div>
+        )}
       </div>
     </div>,
     document.body

@@ -19,4 +19,12 @@ socket.on('connect_error', (err) => {
   console.warn('[Socket.io Client] Connection error:', err.message);
 });
 
+// Live alerts arrive in a room of your own. The token proves to the server who you are.
+export const joinUserRoom = () => {
+  const token = localStorage.getItem('pathprohori_token');
+  if (token) socket.emit('JOIN_USER_ROOM', token);
+};
+
+export const leaveUserRoom = () => socket.emit('LEAVE_USER_ROOM');
+
 export default socket;

@@ -1,19 +1,48 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { AuthContext } from './AuthContext';
-import { socket } from '../services/socket';
+import { joinUserRoom, leaveUserRoom, socket } from '../services/socket';
 import API from '../api/axiosConfig';
+import { saveRead } from '../api/alertApi';
+
+// The sentence of a live alarm, in the server's words, so it reads the same before and after a reload.
+const describeAlarm = ({ alertType, commuterName, vehicleType, numberPlate, destination }) => {
+  const vehicle = `${vehicleType || 'Vehicle'} (${numberPlate || ''})`;
+  const place = destination || 'In Transit';
+  const ride = `${vehicle} -> ${place}.`;
+  if (alertType === 'ROUTE_DEVIATION') {
+    return { title: '🚨 Route Deviation Detected', message: `${commuterName} deviated from their planned route. ${ride}` };
+  }
+  if (alertType === 'UNEXPECTED_STOP') {
+    return { title: '🚨 Unexpected Stop Detected', message: `${commuterName} has been stationary unexpectedly. ${ride}` };
+  }
+  if (alertType === 'BATTERY_CRITICAL') {
+    return { title: '🚨 Phone Battery Almost Empty', message: `The phone battery of ${commuterName} is almost empty. ${ride}` };
+  }
+  return {
+    title: '🚨 CRITICAL PANIC ALERT',
+    message: `${commuterName} activated CRITICAL PANIC mode in ${vehicle}. Destination: ${place}`,
+  };
+};
+
+// A silent duress stays one, whatever is sent about the same alarm later.
+const mergeAlertType = (existing, incoming) =>
+  existing === 'SILENT_DURESS' ? existing : incoming || existing;
 
 export const NotificationContext = createContext();
 
 export const NotificationProvider = ({ children }) => {
   const { user } = useContext(AuthContext);
   const [notifications, setNotifications] = useState([]);
+  // Without this, an empty list looks the same as a list that never arrived.
+  const [loadStatus, setLoadStatus] = useState('loading');
+  const [loadCount, setLoadCount] = useState(0);
 
   // Fetch historical / active emergencies on mount or when user changes
   useEffect(() => {
     if (!user?._id) return;
 
     const fetchInitialEmergencies = async () => {
+      setLoadStatus('loading');
       try {
         let combined = [];
         const response = await API.get('/emergency');
@@ -34,7 +63,7 @@ export const NotificationProvider = ({ children }) => {
             alertType: item.type === 'WARNING' ? 'MANUAL_UNSAFE' : item.type,
             title: item.title,
             message: `${item.commuterName || 'A traveler'} has a safety warning for ${item.destination || 'their journey'}.`,
-            user: { name: item.commuterName, id: item.senderId },
+            user: { name: item.commuterName, id: item.senderId, phone: item.commuterPhone },
             location: item.location,
             timestamp: item.createdAt,
             status: item.resolvedAt ? 'RESOLVED' : 'ACTIVE',
@@ -55,13 +84,15 @@ export const NotificationProvider = ({ children }) => {
           (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
         );
         setNotifications(deduped);
+        setLoadStatus('ready');
       } catch (err) {
         console.warn('[NotificationContext] Initial emergency fetch error:', err.message);
+        setLoadStatus('failed');
       }
     };
 
     fetchInitialEmergencies();
-  }, [user?._id]);
+  }, [user?._id, loadCount]);
 
   useEffect(() => {
     if (!user?._id) return;
@@ -69,22 +100,17 @@ export const NotificationProvider = ({ children }) => {
     const userId = user._id;
 
     // Join room for real-time alerts
-    socket.emit('JOIN_USER_ROOM', userId);
-    console.log(`[NotificationContext] Joined user room: user_${userId}`);
+    joinUserRoom();
 
     const handleConnect = () => {
-      socket.emit('JOIN_USER_ROOM', userId);
-      console.log(`[NotificationContext] Re-joined user room on reconnect: user_${userId}`);
+      joinUserRoom();
     };
 
     const handleEmergencyAlert = (data) => {
       // Ignore emergency alerts triggered by the user themselves
       if (data.user?.id === userId || data.user?._id === userId) {
-        console.log('[NotificationContext] Ignored self-triggered emergency alert.');
         return;
       }
-
-      console.log('[NotificationContext] Real-time EMERGENCY_ALERT received:', data);
 
       const newNotification = {
         id: data.emergencyId || data.id || `notif_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
@@ -93,6 +119,7 @@ export const NotificationProvider = ({ children }) => {
         trackingToken: data.trackingToken,
         trackingUrl: data.trackingUrl,
         type: data.type || 'EMERGENCY',
+        alertType: data.alertType,
         title: data.title || '🚨 Emergency Alert',
         message: data.message || `${data.user?.name || 'A commuter'} has triggered an emergency alert!`,
         user: data.user || null,
@@ -112,6 +139,7 @@ export const NotificationProvider = ({ children }) => {
           updated[existingIdx] = {
             ...existing,
             ...newNotification,
+            alertType: mergeAlertType(existing.alertType, newNotification.alertType),
             trackingToken: newNotification.trackingToken || existing.trackingToken,
             trackingUrl: newNotification.trackingUrl || existing.trackingUrl,
           };
@@ -122,8 +150,7 @@ export const NotificationProvider = ({ children }) => {
     };
 
     const handleEmergencyResolved = (data) => {
-      console.log('[NotificationContext] EMERGENCY_RESOLVED received:', data);
-      const resolvedIds = (data.emergencyIds || [data.emergencyId]).map(String).filter(Boolean);
+      const resolvedIds = [...(data.emergencyIds || []), data.emergencyId].filter(Boolean).map(String);
       const tripIdStr = data.tripId ? String(data.tripId) : null;
       const userIdStr = data.userId ? String(data.userId) : null;
 
@@ -134,11 +161,11 @@ export const NotificationProvider = ({ children }) => {
           const notifTripId = String(n.tripId || '');
           const notifUserId = String(n.user?.id || n.user?._id || n.commuterId || n.senderId || '');
 
+          // An alarm ends only by its own id: the same person may have another one still running.
           const isIdMatch = resolvedIds.some((id) => id === notifId || id === notifEmergencyId);
-          const isTripMatch = tripIdStr && notifTripId && notifTripId === tripIdStr;
-          const isUserMatch = userIdStr && notifUserId && notifUserId === userIdStr;
+          const isTheirs = (tripIdStr && notifTripId === tripIdStr) || (userIdStr && notifUserId === userIdStr);
 
-          if (isIdMatch || isTripMatch || isUserMatch) {
+          if (isIdMatch || (n.type === 'WARNING' && isTheirs)) {
             return { ...n, status: 'RESOLVED', read: true, resolvedAt: data.resolvedAt || new Date().toISOString() };
           }
           return n;
@@ -156,8 +183,8 @@ export const NotificationProvider = ({ children }) => {
         trackingToken: data.trackingToken,
         trackingUrl: data.trackingUrl,
         type: 'EMERGENCY',
-        title: '🚨 CRITICAL PANIC ALERT',
-        message: `${data.commuterName} activated CRITICAL PANIC mode in ${data.vehicleType || 'Vehicle'} (${data.numberPlate || ''}). Destination: ${data.destination || 'In Transit'}`,
+        alertType: data.alertType,
+        ...describeAlarm(data),
         user: {
           id: data.commuterId,
           name: data.commuterName,
@@ -185,6 +212,7 @@ export const NotificationProvider = ({ children }) => {
           updated[existingIdx] = {
             ...existing,
             ...newNotif,
+            alertType: mergeAlertType(existing.alertType, newNotif.alertType),
             trackingToken: newNotif.trackingToken || existing.trackingToken,
             trackingUrl: newNotif.trackingUrl || existing.trackingUrl,
           };
@@ -231,7 +259,7 @@ export const NotificationProvider = ({ children }) => {
         alertType: alertType,
         title: data.title || (alertType === 'FEELING_UNSAFE' ? `⚠️ Commuter Feeling Unsafe: ${data.commuterName}` : 'Safety warning alert'),
         message: data.message || `${data.commuterName || 'A commuter'} is feeling unsafe. Check out on them with their location.`,
-        user: { id: data.senderId || data.userId, name: data.commuterName },
+        user: { id: data.senderId || data.userId, name: data.commuterName, phone: data.commuterPhone },
         location: data.location,
         timestamp: data.timestamp || new Date().toISOString(),
         status: 'ACTIVE',
@@ -254,11 +282,12 @@ export const NotificationProvider = ({ children }) => {
       });
     };
 
+    // Feeling safe again ends warnings. An alarm keeps running until it is turned off itself.
     const handleCommuterMarkedSafe = (data) => {
       setNotifications((prev) =>
         prev.map((item) => {
-          if (item.user?.id === data.userId || String(item.senderId) === String(data.userId)) {
-            return { ...item, status: 'RESOLVED', resolvedAt: data.timestamp || new Date().toISOString() };
+          if (item.type === 'WARNING' && String(item.user?.id) === String(data.userId)) {
+            return { ...item, status: 'RESOLVED', read: true, resolvedAt: data.timestamp || new Date().toISOString() };
           }
           return item;
         })
@@ -275,7 +304,8 @@ export const NotificationProvider = ({ children }) => {
     socket.on('COMMUTER_MARKED_SAFE', handleCommuterMarkedSafe);
 
     return () => {
-      console.log('[NotificationContext] Cleaning up Socket.IO listeners');
+      // After signing out this phone must not hear any more alerts.
+      leaveUserRoom();
       socket.off('connect', handleConnect);
       socket.off('EMERGENCY_ALERT', handleEmergencyAlert);
       socket.off('EMERGENCY_ALERT_BROADCAST', handleEmergencyAlertBroadcast);
@@ -289,18 +319,14 @@ export const NotificationProvider = ({ children }) => {
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
-  const markAsRead = (notificationId) => {
-    setNotifications((prev) =>
-      prev.map((notification) => {
-        if (!notificationId || String(notification.id) === String(notificationId)) {
-          return { ...notification, read: true };
-        }
-        return notification;
-      })
+  const markAsRead = (ids) => {
+    const isMeant = ({ id, read }) => !read && ids.includes(String(id));
+    setNotifications((prev) => prev.map((item) => (isMeant(item) ? { ...item, read: true } : item)));
+    // If this fails, they only show as new again after a reload.
+    saveRead(notifications.filter(isMeant)).catch((err) =>
+      console.warn('[NotificationContext] Read marks were not saved:', err.message)
     );
   };
-
-  const markAllAsRead = () => markAsRead();
 
   const markAsResolved = (notificationId) => {
     setNotifications((prev) =>
@@ -316,9 +342,10 @@ export const NotificationProvider = ({ children }) => {
     <NotificationContext.Provider
       value={{
         notifications,
+        loadStatus,
+        reload: () => setLoadCount((count) => count + 1),
         unreadCount,
         markAsRead,
-        markAllAsRead,
         markAsResolved,
       }}
     >

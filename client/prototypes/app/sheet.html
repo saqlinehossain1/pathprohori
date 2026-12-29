@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><body style="margin:12px;background:#cfd8ea;display:flex;flex-wrap:wrap;gap:12px"><script>
+// Preview only: several screens side by side. ?s=idle&s=long:রাত|See it on the map (state, or state@page, then buttons to press in order). &theme=dark
+const q=new URLSearchParams(location.search),wait=(ms)=>new Promise(r=>setTimeout(r,ms));
+q.getAll('s').forEach(async(v)=>{const[s,go='']=v.split(':'),f=document.createElement('iframe');f.style=`width:${q.get('w')||390}px;height:${q.get('h')||844}px;border:0;flex:none`;f.src=`app.html?s=${s.split('@')[0]}&theme=${q.get('theme')||'light'}&p=${encodeURIComponent(s.split('@')[1]||q.get('p')||'/live-danger-feed')}`;document.body.append(f);await new Promise(r=>f.onload=r);await wait(1500);
+for(const t of go.split('|').filter(Boolean)){[...f.contentDocument.querySelectorAll('button,a')].filter(b=>(b.ariaLabel||b.textContent).trim().includes(t)).pop()?.click();await wait(500)}});
+</script>
